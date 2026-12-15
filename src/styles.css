@@ -956,3 +956,15 @@ button:hover { border-color: var(--modal-title); }
 
 /* v509: Settings của Sim dùng chung modal Settings với Edit Mode -> modal phải nằm TRÊN lớp phủ Sim (z-index 9999). */
 
+
+/* Save PNG dialog */
+.png-modal-content { max-width: 380px; }
+.png-modal-content .setting-group { margin-bottom: 10px; }
+.png-modal-content select { width: 100%; }
+.png-custom { display: flex; align-items: center; gap: 8px; }
+.png-custom input { flex: 1; min-width: 0; }
+.png-info { font-size: 12px; opacity: .85; margin: 6px 0 12px; }
+.png-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.png-taint { border: 1px solid var(--hud-border); border-radius: 8px; padding: 8px 10px; margin: 0 0 12px; font-size: 12px; }
+.png-taint button { margin: 8px 0 6px; }
+.png-nomap { display: flex; align-items: center; gap: 6px; cursor: pointer; }

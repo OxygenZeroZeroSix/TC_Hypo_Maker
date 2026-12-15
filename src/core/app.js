@@ -483,6 +483,9 @@ function updateLanguage(lang) {
     const lblStatusEl = document.getElementById('lblStatus');
     if (lblStatusEl && t.lblStatus) lblStatusEl.textContent = t.lblStatus;
     document.getElementById('lblIntensity').textContent = t.lblIntensity;
+    [['lblMode','lblMode'],['optModeNormal','optModeNormal'],['optModeForecast','optModeForecast']].forEach(([id,k]) => {
+        const el = document.getElementById(id); if (el && t[k]) el.textContent = t[k];
+    });
     const hptsLabel = document.getElementById('lblHoursPerTrackSegment');
     if (hptsLabel) hptsLabel.textContent = t.lblHoursPerTrackSegment;
     const showBasinLabel = document.getElementById('lblShowBasinBoundaries');

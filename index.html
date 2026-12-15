@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <title>TC Maker Lite</title>
     <link rel="stylesheet" href="src/styles.css">
+    <link rel="stylesheet" href="src/mobile.css">
 </head>
 <body>
     <!-- Modal Cảnh Báo Xích Đạo -->
@@ -32,6 +33,7 @@
             <button id="btnUndo" class="btn-secondary hud-action-btn" title="Undo (Ctrl+Z)">Undo</button>
             <button id="btnRedo" class="btn-secondary hud-action-btn" title="Redo (Ctrl+Y)">Redo</button>
             <button id="btnExportTxt" class="btn-primary hud-action-btn" title="Lưu Track ra File MTSAVE">Save</button>
+            <button id="btnSavePng" class="btn-info hud-action-btn" title="Lưu ảnh PNG">PNG</button>
             <button id="btnImportTxt" class="btn-info hud-action-btn" title="Tải Track từ file (MTSAVE, JMA, JTWC/ATCF, HURDAT2, Wikipedia, .zip) — tự nhận diện">Load</button>
             <button id="btnHelp" class="btn-info hud-action-btn" title="Hướng dẫn">Help</button>
             <button id="btnLog" class="btn-info hud-action-btn" title="Nhật ký bão">Storm Log</button>
@@ -40,6 +42,14 @@
         </div>
 
         <input type="file" id="txtFileInput" accept=".mtsave,.txt,.dat,.zip,*/*" multiple style="display: none;">
+
+        <div class="hud-row" id="modeRow">
+            <span class="hud-label" id="lblMode">Mode</span>
+            <select id="modeSelect" style="flex: 1;">
+                <option value="normal" id="optModeNormal" selected>Normal</option>
+                <option value="forecast" id="optModeForecast">Forecast</option>
+            </select>
+        </div>
 
         <div class="hud-row" id="statusRow">
             <span class="hud-label" id="lblStatus">Status</span>
@@ -466,6 +476,8 @@
     <script src="src/core/app.js"></script>
     <script src="src/editor/canvas-core.js"></script>
     <script src="src/editor/editor.js"></script>
+    <script src="src/editor/save-png.js"></script>
+    <script src="src/ui/touch.js"></script>
     <script src="src/render/scene-render.js"></script>
     <script src="src/render/track-render.js"></script>
     <script src="src/data/bulk-filter.js"></script>

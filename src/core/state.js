@@ -105,7 +105,7 @@ const appState = {
     })(),
     // Kiểu nét polyline cho đoạn L / REM / EX: 'dashed' (nét đứt, mặc định) | 'solid' (nét liền).
     // Ở 'solid', màu polyline REM đổi từ trắng sang #BABABA (xem getTrackPointColor, track-render.js).
-    // Đường dự báo (forecast) luôn nét đứt trắng, không bị ảnh hưởng.
+    // Đường dự báo (forecast) luôn nét liền trắng, không bị ảnh hưởng.
     trackLineStyle: 'solid',
     // Độ to của node trên track (hệ số nhân, 3.5 = mặc định).
     nodeScale: (() => { const n = parseFloat(localStorage.getItem('nodeScale')); return Number.isFinite(n) ? Math.max(0.05, Math.min(20, n)) : 3.5; })(),
@@ -141,32 +141,6 @@ function getValidTrackStartTimeMs(track, fallbackMs = Date.now()) {
 
     const time = typeof raw === 'string' ? new Date(raw).getTime() : NaN;
     return Number.isFinite(time) ? time : fallbackMs;
-}
-
-// Điền giờ cho các node CHƯA CÓ GIỜ (null) trong mảng `known` (ms hoặc null), theo thứ tự node:
-//   • kẹp giữa 2 mốc → chia đều (làm tròn phút); chỉ có mốc trước → +bước; chỉ có mốc sau → −bước.
-// Trả về mảng mới; null nếu không có mốc nào để dựa vào. Dùng chung cho Merge / Chốt giờ (editor.js)
-// để mọi nơi cùng ra một mốc giờ.
-function fillTimelessTimes(known, segMs) {
-    const n = known.length;
-    if (!known.some(Number.isFinite)) return null;
-    const out = known.slice();
-    let i = 0;
-    while (i < n) {
-        if (Number.isFinite(known[i])) { i++; continue; }
-        let j = i;
-        while (j + 1 < n && !Number.isFinite(known[j + 1])) j++;
-        const prev = i > 0 ? known[i - 1] : null;
-        const next = j < n - 1 ? known[j + 1] : null;
-        const cnt = j - i + 1;
-        for (let k = 0; k < cnt; k++) {
-            out[i + k] = (prev != null && next != null)
-                ? Math.round((prev + (next - prev) * (k + 1) / (cnt + 1)) / 60000) * 60000
-                : (prev != null ? prev + (k + 1) * segMs : next - (cnt - k) * segMs);
-        }
-        i = j + 1;
-    }
-    return out;
 }
 
 // Thời điểm cơn bão hình thành = mốc sớm nhất trong các node (fallback startTime).

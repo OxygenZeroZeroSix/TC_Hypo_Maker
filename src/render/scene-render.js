@@ -284,7 +284,12 @@
                 let sourceMap = bgImage;
                 let scaleRatio = 1;
 
-                if (appState.cameraZoom < 0.25) {
+                if (window.__tcExporting) {
+                    sourceMap = bgImage;
+                    scaleRatio = 1;
+                    ctx.imageSmoothingEnabled = true;
+                    ctx.imageSmoothingQuality = 'high';
+                } else if (appState.cameraZoom < 0.25) {
                     sourceMap = lowResCanvas;
                     scaleRatio = 0.25;
                     ctx.imageSmoothingEnabled = false;

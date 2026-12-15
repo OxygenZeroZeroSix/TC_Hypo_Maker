@@ -1123,7 +1123,6 @@ ${extraNameRowsHtml(trk, idx)}
         <div class="log-actions">
         <button class="btn-secondary node-editor-open" data-idx="${idx}" title="Edit all track nodes">✎ Nodes</button>
         <button class="btn-secondary btn-merge" data-idx="${idx}" title="${mergeL('Hợp 2 track: bấm Merge ở track này, rồi bấm Merge ở track còn lại','Merge two tracks: click Merge here, then Merge on the other track')}">${idx === mergePickIdx ? mergeL('Merge ← chọn track kia','Merge ← pick other') : 'Merge'}</button>
-        ${getTrackMainPoints(trk).some(isTimelessPoint) ? `<button class="btn-secondary btn-commit-time" data-idx="${idx}" title="${mergeL('Chốt giờ tạm của các node mờ (đặt bằng Shift) thành giờ thật','Commit the provisional times of faded (Shift) nodes as real times')}">${mergeL('Chốt giờ','Commit time')}</button>` : ''}
         <button class="btn-secondary btn-split" data-idx="${idx}" title="${mergeL('Tách track tại node đang chọn trên bản đồ','Split this track at the node selected on the map')}">Split</button>
         <button class="btn-primary btn-select" data-idx="${idx}">${t.logBtnSelect}</button>
         <button class="btn-danger btn-del" data-idx="${idx}">${t.logBtnDel}</button>
@@ -1283,18 +1282,6 @@ ${extraNameRowsHtml(trk, idx)}
             mergeTracks(a, idx);
         });
     });
-    container.querySelectorAll('.btn-commit-time').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            const trk = appState.tracksList[parseInt(e.currentTarget.getAttribute('data-idx'))];
-            if (!trk) return;
-            saveState();
-            const n = commitTimelessNodes(trk);
-            saveState();
-            renderLogList();
-            requestRedraw();
-            if (n) mergeNotify(mergeL(`Đã chốt giờ cho ${n} node.`, `Committed times for ${n} node(s).`));
-        });
-    });
     container.querySelectorAll('.btn-split').forEach(btn => {
         btn.addEventListener('click', (e) => splitTrackAtActiveNode(parseInt(e.currentTarget.getAttribute('data-idx'))));
     });
@@ -1337,20 +1324,12 @@ function stampTrackTimes(track) {
     return times;
 }
 
-// ---- Node "chưa có giờ" (đặt bằng Shift + click) ---------------------------------------
-// p.noTime === true: giờ của node chỉ là TẠM, sẽ được tính lại mỗi lần Merge:
-//   • chỉ có mốc ở phía trước (nối thêm vào cuối track đã biết) → mốc trước + k × bước
-//   • chỉ có mốc ở phía sau (nối vào đầu track)                  → mốc sau − k × bước
-//   • nằm giữa 2 mốc đã biết                                      → chia đều (cách đều nhau)
-// Giờ chỉ là TẠM (node vẽ mờ) — chỉ khi người dùng bấm nút "Chốt giờ" trong Storm Log mới chốt (commitTimelessNodes).
-function isTimelessPoint(p) { return p?.noTime === true; }
-
 function getTrackMainPoints(track) { return [...(track?.pastPoints || []), ...(track?.futurePoints || [])]; }
 
-// Giờ "thật" của từng node trên đường chính; node noTime → null.
+// Giờ của từng node trên đường chính.
 function getTrackAnchorTimesMs(track) {
     const times = getTrackPointTimesMs(track);
-    return getTrackMainPoints(track).map((p, i) => isTimelessPoint(p) ? null : times[i]);
+    return times;
 }
 
 function mergeAnchorRange(times) {
@@ -1365,45 +1344,13 @@ function mergeWorldDist(p, q) {
     return Math.hypot(dx, p.y - q.y);
 }
 
-// Điền giờ cho các đoạn node noTime liên tiếp trên đường chính của track (đã ghép xong).
-function fillTimelessRuns(track) {
-    const pts = getTrackMainPoints(track);
-    const n = pts.length;
-    if (!n) return;
-    const segMs = (appState.hoursPerTrackSegment || 6) * 3600000;
-    const known = pts.map(p => (!isTimelessPoint(p) && Number.isFinite(p.timeMs)) ? p.timeMs : null);
-
-    if (!known.some(Number.isFinite)) {
-        // Cả track chưa có mốc nào: đánh số liên tục từ giờ bắt đầu (giữ cờ noTime).
-        const base = Number.isFinite(pts[0].timeMs) ? pts[0].timeMs : getValidTrackStartTimeMs(track, Date.now());
-        pts.forEach((p, i) => { p.timeMs = base + i * segMs; });
-        return;
-    }
-    const filled = fillTimelessTimes(known, segMs);
-    pts.forEach((p, i) => {
-        if (Number.isFinite(known[i])) return;
-        p.timeMs = filled[i];
-        if (isTimelessPoint(p)) p.noTime = true;   // giờ tạm — chỉ chốt khi bấm nút Chốt giờ
-        if (p.ibtracsTime) p.ibtracsTime = new Date(filled[i]).toISOString();
-    });
-}
-
-// Nút "Chốt giờ" (Storm Log): chốt giờ tạm của track → node hết mờ, giờ (timeMs) trở thành giờ thật. Trả về số node đã chốt.
-function commitTimelessNodes(track) {
-    const pts = getTrackMainPoints(track).filter(isTimelessPoint);
-    if (!pts.length) return 0;
-    const times = stampTrackTimes(track);
-    getTrackMainPoints(track).forEach((p, i) => { if (isTimelessPoint(p)) { p.timeMs = times[i]; delete p.noTime; } });
-    return pts.length;
-}
-
 function validateTrackMerge(a, b) {
     const pa = getTrackMainPoints(a), pb = getTrackMainPoints(b);
     if (!pa.length || !pb.length) return { ok: false, msg: mergeL('Track rỗng, không hợp được.', 'An empty track cannot be merged.') };
     const ra = mergeAnchorRange(getTrackAnchorTimesMs(a));
     const rb = mergeAnchorRange(getTrackAnchorTimesMs(b));
     if (!ra || !rb) {
-        // Có track hoàn toàn chưa có giờ (toàn node Shift) → không so giờ được; xác định thứ tự theo
+        // Có track hoàn toàn chưa có giờ → không so giờ được; xác định thứ tự theo
         // khoảng cách: đầu nào của track này gần đầu nào của track kia nhất thì nối ở đó.
         const dAB = mergeWorldDist(pa[pa.length - 1], pb[0]);   // a trước, b sau
         const dBA = mergeWorldDist(pb[pb.length - 1], pa[0]);   // b trước, a sau
@@ -1420,10 +1367,10 @@ function validateTrackMerge(a, b) {
     return { ok: true, first, second };
 }
 
-// Khoá sắp xếp khi ghép: node có giờ → giờ của nó; node noTime → bám theo node có giờ đứng trước
+// Khoá sắp xếp khi ghép: node có giờ → giờ của nó; node thiếu giờ → bám theo node có giờ đứng trước
 // (hoặc đứng sau nếu nằm ở đầu) để giữ nguyên vị trí tương đối, không bị xáo trộn.
 function mergeSortKeys(list) {
-    const keys = list.map(p => isTimelessPoint(p) || !Number.isFinite(p.timeMs) ? null : p.timeMs);
+    const keys = list.map(p => !Number.isFinite(p.timeMs) ? null : p.timeMs);
     let last = null, run = 0;
     for (let i = 0; i < keys.length; i++) {
         if (keys[i] != null) { last = keys[i]; run = 0; }
@@ -1431,7 +1378,7 @@ function mergeSortKeys(list) {
     }
     let nextKey = null; run = 0;
     for (let i = keys.length - 1; i >= 0; i--) {
-        if (Number.isFinite(list[i].timeMs) && !isTimelessPoint(list[i])) { nextKey = list[i].timeMs; run = 0; }
+        if (Number.isFinite(list[i].timeMs)) { nextKey = list[i].timeMs; run = 0; }
         else if (keys[i] == null) keys[i] = nextKey != null ? nextKey - (++run) : i;
     }
     return keys;
@@ -1450,14 +1397,12 @@ function mergeTracks(idxA, idxB) {
 
     // Node của track trước trùng giờ với node track sau (hoặc nằm từ đầu phần dự báo của track sau
     // trở đi) bị bỏ — dùng node (tọa độ...) của track sau ghi đè, không cảnh báo.
-    // Chỉ các node CÓ GIỜ THẬT mới tham gia việc "trùng giờ → ghi đè"; node noTime luôn được giữ
-    // (giờ của chúng được tính lại ở fillTimelessRuns bên dưới).
     const secondAnchor = getTrackAnchorTimesMs(second).filter(Number.isFinite);
     const secondTimes = new Set(secondAnchor);
-    const secondFirstFuture = second.futurePoints.find(pt => !isTimelessPoint(pt));
+    const secondFirstFuture = second.futurePoints[0];
     const cutoff = secondFirstFuture ? secondFirstFuture.timeMs : Infinity;
     const firstAllRaw = [...first.pastPoints, ...first.futurePoints];
-    const firstAll = firstAllRaw.filter(pt => isTimelessPoint(pt) || (!secondTimes.has(pt.timeMs) && pt.timeMs < cutoff));
+    const firstAll = firstAllRaw.filter(pt => !secondTimes.has(pt.timeMs) && pt.timeMs < cutoff);
     const overwritten = firstAllRaw.length - firstAll.length;
     const secondFirstPt = second.pastPoints[0] || second.futurePoints[0];
     const secondName = String(second.name || '').trim();
@@ -1470,7 +1415,6 @@ function mergeTracks(idxA, idxB) {
     const sortKeys = mergeSortKeys(combinedPast);
     first.pastPoints = combinedPast.map((pt, i) => ({ pt, k: sortKeys[i] })).sort((x, y) => x.k - y.k).map(o => o.pt);
     first.futurePoints = [...second.futurePoints];
-    fillTimelessRuns(first);   // điền giờ cho node Shift: cuối → cộng, đầu → lùi, giữa 2 mốc → chia đều
     first.futureBranches = Array.isArray(second.futureBranches) ? second.futureBranches : [];
     first.isFinished = !!second.isFinished;
     if (!first.stormMeta) first.stormMeta = {};
@@ -1740,6 +1684,33 @@ function getPointUnderMouse(worldPos) {
 // trả về false → Shift+chuột phải không bao giờ tách được nhánh mới, chỉ nối
 // vào nhánh đang chọn như chuột phải thường (xem addForecastBranchWithPoint
 // bị bỏ qua trong nhánh mouseup).
+// ---- Mode (Normal / Forecast) đồng bộ + toast + "nhánh nón chờ" ----------------------
+function setHudMode(m) {
+    const el = document.getElementById('modeSelect');
+    if (el && el.value !== m) el.value = m;
+}
+function tcToast(msg) {
+    let t = document.getElementById('tcToast');
+    if (!t) { t = document.createElement('div'); t.id = 'tcToast'; t.className = 'tc-toast'; document.body.appendChild(t); }
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(tcToast._t); tcToast._t = setTimeout(() => t.classList.remove('show'), 2200);
+}
+function isForecastNodeOf(track, p) {
+    if (!track || !p) return false;
+    if (track.futurePoints.includes(p)) return true;
+    return Array.isArray(track.futureBranches) && track.futureBranches.some(b => Array.isArray(b) && b.includes(p));
+}
+(function () {
+    const m = document.getElementById('modeSelect');
+    if (m) m.addEventListener('change', () => {
+        // 'change' chỉ bắn khi người dùng tự đổi dropdown (không bắn khi code gán .value):
+        // Forecast chọn tay = "dính" (chuột trái tiếp tục đặt điểm dự báo);
+        // Forecast do chuột phải / click điểm tự bật thì chuột trái sẽ về Normal.
+        appState.modeManual = (m.value === 'forecast');
+        if (m.value !== 'forecast') appState.pendingNewBranch = false;
+    });
+})();
+
 function getConeOriginPoint(track) {
     if (!track || !Array.isArray(track.pastPoints) || !Array.isArray(track.futurePoints)) return null;
     if (track.pastPoints.length > 0 && track.futurePoints.length > 0) {
@@ -2049,7 +2020,18 @@ canvas.addEventListener('mousedown', (e) => {
             : null;
         appState.activeForecastBranch = clickedBranch || null;
 
-        if (e.button === 2) {
+        appState.pendingNewBranch = false;
+        setHudMode(isForecastNodeOf(hitTrack, hit.point) ? 'forecast' : 'normal');
+
+        if (e.button === 2 && window.__tcLongPress && hit.point === getConeOriginPoint(hitTrack)) {
+            // Nhấn giữ (cảm ứng) ở điểm đầu nón → chuẩn bị nhánh MỚI: điểm dự báo kế tiếp sẽ mở nhánh.
+            appState.pendingNewBranch = true;
+            appState.activeForecastBranch = null;
+            appState.draggedPoint = null;
+            isRadiusDragging = false;
+            setHudMode('forecast');
+            tcToast(mergeL('Nhánh nón mới: chạm để đặt điểm đầu tiên', 'New cone branch: tap to place its first point'));
+        } else if (e.button === 2) {
             isRadiusDragging = true;
             radiusTargetType = e.shiftKey ? 64 : (e.ctrlKey ? 50 : 34);
         } else if (e.button === 0) {
@@ -2111,16 +2093,23 @@ canvas.addEventListener('mouseup', (e) => {
             const statusEl = document.getElementById('statusSelect');
             const currentStatus = statusEl ? statusEl.value : 'TROPICAL';
             const newPt = createTrackPoint(wPos.x, wPos.y, currentIntensity, currentStatus);
-            // Giữ Shift khi đặt node = node CHƯA CÓ GIỜ (noTime). Giờ của nó chỉ được điền
-            // lúc Merge vào track khác (xem fillTimelessRuns / mergeTracks).
-            if (e.shiftKey) newPt.noTime = true;
 
-            if (e.button === 0) {
-                // Left click = normal/past track point.
+            const modeEl = document.getElementById('modeSelect');
+            const modeIsForecast = !!(modeEl && modeEl.value === 'forecast');
+            const asForecast = e.button === 2
+                || (e.button === 0 && modeIsForecast && (appState.modeManual || appState.pendingNewBranch));
+            if (asForecast) setHudMode('forecast');
+            else if (e.button === 0 && modeIsForecast) setHudMode('normal'); // Forecast tự bật -> chuột trái về Normal
+            if (!asForecast) {
+                // Left click (Normal mode) = normal/past track point.
+                appState.pendingNewBranch = false;
                 appState.activeForecastBranch = null;
                 insertPointToTrack(currentTrack, newPt, true);
-            } else if (e.button === 2) {
-                if (e.shiftKey && trackHasForecastCone(currentTrack)) {
+            } else {
+                if (appState.pendingNewBranch && trackHasForecastCone(currentTrack)) {
+                    appState.pendingNewBranch = false;
+                    addForecastBranchWithPoint(currentTrack, newPt);
+                } else if (e.shiftKey && trackHasForecastCone(currentTrack)) {
                     // Giữ Shift khi đặt điểm dự báo = tách 1 nhánh nón MỚI ngay
                     // tại điểm này (dùng chung gốc với nhánh chính/các nhánh cũ).
                     // Nhánh mới lập tức trở thành nhánh "đang chọn".
@@ -2661,6 +2650,8 @@ function drawLine(x1, y1, x2, y2, strokeStyle, lineWidth, dashStyle, dashOffset)
     } else if (dashStyle === 'ex') {
         ctx.lineCap = 'butt';
         ctx.setLineDash([10 * k, 7 * k]);
+    } else if (dashStyle === 'forecast') {
+        ctx.setLineDash([]);   // đường dự báo: nét liền
     } else if (dashStyle) {
         ctx.lineCap = 'butt';
         ctx.setLineDash([5 * k, 4 * k]);
@@ -2872,7 +2863,6 @@ function nodeEditorPeakCandidates(points) {
 
 function nodeEditorTimeValue(track, idx) {
     const p = nodeEditorPoints(track)[idx];
-    if (p?.noTime && !Number.isFinite(p.timeMs)) return '';   // node Shift: chưa có giờ
     if (Number.isFinite(p?.timeMs)) return new Date(p.timeMs).toISOString().slice(0,16);
     if (p?.ibtracsTime) {
         const t = Date.parse(p.ibtracsTime);
@@ -4023,7 +4013,6 @@ ${rqCells}
         const times=points.map((pt,k)=>nodeEditorPointTimeMs(pt,k,points));
         points.forEach((pt,k)=>{ if(!Number.isFinite(pt.timeMs)) pt.timeMs=times[k]; });
         points[i].timeMs=ms;
-        delete points[i].noTime;   // người dùng tự nhập giờ → node này thành mốc thật
         if(points[i].ibtracsTime) points[i].ibtracsTime=new Date(ms).toISOString();
         if(i===0) track.startTime=new Date(ms).toISOString();
         renderNodeEditor();

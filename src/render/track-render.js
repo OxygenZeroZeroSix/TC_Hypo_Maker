@@ -19,7 +19,7 @@
             const k = getPolyWidthMul();
             if (style === 'short') return [3 * k, 6 * k];
             if (style === 'ex') return [10 * k, 7 * k];
-            if (style === 'forecast') return [5 * k, 4 * k];
+            if (style === 'forecast') return [];   // đường dự báo: nét liền
             return [];
         }
 
@@ -267,9 +267,6 @@
 
             ctx.fillStyle = config.color;
 
-            // Node tạm (đặt bằng Shift, chưa chốt giờ) → vẽ mờ.
-            const dim = point.noTime === true;
-            if (dim) { ctx.save(); ctx.globalAlpha *= 0.4; }
             ctx.beginPath();
             if (status === 'SUBTROPICAL') {
                 const half = size * Math.SQRT1_2;
@@ -285,7 +282,6 @@
                 ctx.arc(point.x, point.y, size, 0, Math.PI * 2);
             }
             ctx.fill();
-            if (dim) ctx.restore();
         }
 
         updateLanguage(appState.currentLang);
