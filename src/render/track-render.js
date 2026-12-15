@@ -138,7 +138,7 @@
                     // cắt-nối này qua đường cũ (vẫn đúng, chỉ dash bị reset tại
                     // đúng chỗ nối mép bản đồ — hiếm gặp, không đáng kể).
                     flush();
-                    drawSegmentWrapped(p1, p2, '#FFFFFF', width, true, mapW, segStart);
+                    drawSegmentWrapped(p1, p2, '#FFFFFF', width, 'forecast', mapW, segStart);
                     continue;
                 }
                 if (!path) { path = new Path2D(); batchStartDist = segStart; path.moveTo(p1.x, p1.y); }
