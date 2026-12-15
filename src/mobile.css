@@ -82,3 +82,45 @@ button, select { touch-action: manipulation; -webkit-tap-highlight-color: transp
     .node-editor-footer button, .node-editor-toolbar button { flex: 1 1 140px; }
     .log-input-name, .log-input-time, .log-input-meta { font-size: 16px !important; min-height: 38px; }
 }
+
+/* ===== Menu gọn kiểu HUD game (điện thoại/cảm ứng): nút biểu tượng + nhãn nhỏ, không phủ cả màn hình ===== */
+@media (max-width: 720px), (pointer: coarse) and (max-width: 1024px) {
+    #hudControl {
+        box-sizing: border-box;
+        display: flex; flex-direction: row; flex-wrap: wrap; align-content: flex-start; align-items: center;
+        gap: 6px; max-height: 42dvh; overflow-y: auto;
+        padding: 6px calc(env(safe-area-inset-right, 0px) + 8px) calc(env(safe-area-inset-bottom, 0px) + 8px) calc(env(safe-area-inset-left, 0px) + 8px);
+        background: color-mix(in srgb, var(--hud-bg) 92%, transparent);
+        backdrop-filter: blur(6px);
+    }
+    .hud-header { display: none; }
+
+    /* 3 ô chọn (Mode / Status / Intensity) nằm 1 hàng, ẩn nhãn */
+    #hudControl .hud-row { flex: 1 1 0; min-width: 0; width: auto; }
+    #hudControl .hud-row .hud-label { display: none; }
+    #hudControl .hud-row select { width: 100%; min-height: 38px; font-size: 13px; padding: 0 4px; }
+
+    /* Nút thao tác: biểu tượng trên, nhãn nhỏ dưới */
+    .hud-actions { order: -1; flex: 0 0 100%; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 5px; }
+    .hud-actions .hud-action-btn, .hud-action-btn {
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+        min-height: 46px; padding: 3px 1px; font-size: 9px; font-weight: 600; line-height: 1.1;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 10px;
+    }
+    .hud-actions .hud-action-btn::before { font-size: 18px; line-height: 1; font-weight: 400; }
+    #btnNewTrack::before   { content: "\FF0B"; }
+    #btnSingleTrack::before{ content: "\25CE"; }
+    #btnUndo::before       { content: "\21B6"; }
+    #btnRedo::before       { content: "\21B7"; }
+    #btnExportTxt::before  { content: "\1F4BE"; }
+    #btnSavePng::before    { content: "\1F5BC"; }
+    #btnImportTxt::before  { content: "\1F4C2"; }
+    #btnImport::before     { content: "\2B07"; }
+    #btnForecast::before   { content: "\1F300"; }
+    #btnHelp::before       { content: "?"; font-weight: 700; }
+    #btnLog::before        { content: "\1F4CB"; }
+    #btnSettings::before   { content: "\2699"; }
+    #btnReset::before      { content: "\1F5D1"; }
+}
+
+@media (max-width: 720px), (pointer: coarse) and (max-width: 1024px) { #btnSingleTrack { font-size: 8px; letter-spacing: -0.2px; } }
