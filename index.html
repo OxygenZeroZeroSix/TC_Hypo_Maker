@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TC Maker Lite</title>
+    <link rel="stylesheet" href="src/styles.css">
+</head>
+<body>
+    <!-- Modal Cảnh Báo Xích Đạo -->
+    <div id="equator-modal" class="modal-overlay">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3>Warning / Cảnh Báo</h3>
+            </div>
+            <div class="modal-body">
+                <p id="modal-msg">Bão không thể di chuyển vượt qua Xích đạo sang bán cầu khác do hiệu ứng Coriolis!</p>
+            </div>
+            <div class="modal-footer">
+                <button onclick="closeEquatorModal()">OK / Đã hiểu</button>
+            </div>
+        </div>
+    </div>
+    <button id="btnHudToggle" class="hud-toggle" type="button">Menu</button>
+    <div id="hudControl" class="hud-panel-open">
+        <div class="hud-header">
+            <span id="hudTitle">Storm Tools</span>
+        </div>
+        <div class="hud-actions">
+            <button id="btnNewTrack" class="btn-primary hud-action-btn" title="Track mới (Enter)">New Track</button>
+            <button id="btnSingleTrack" class="btn-secondary hud-action-btn" title="Bật/Tắt chế độ Track đơn (Phím V)" disabled>Single Track</button>
+            <button id="btnUndo" class="btn-secondary hud-action-btn" title="Undo (Ctrl+Z)">Undo</button>
+            <button id="btnRedo" class="btn-secondary hud-action-btn" title="Redo (Ctrl+Y)">Redo</button>
+            <button id="btnExportTxt" class="btn-primary hud-action-btn" title="Lưu Track ra File MTSAVE">Save</button>
+            <button id="btnImportTxt" class="btn-info hud-action-btn" title="Tải Track từ file (MTSAVE, JMA, JTWC/ATCF, HURDAT2, Wikipedia, .zip) — tự nhận diện">Load</button>
+            <button id="btnHelp" class="btn-info hud-action-btn" title="Hướng dẫn">Help</button>
+            <button id="btnLog" class="btn-info hud-action-btn" title="Nhật ký bão">Storm Log</button>
+            <button id="btnSettings" class="btn-secondary hud-action-btn" title="Cài đặt">Settings</button>
+            <button id="btnReset" class="btn-danger hud-action-btn" title="Reset tất cả">Reset</button>
+        </div>
+
+        <input type="file" id="txtFileInput" accept=".mtsave,.txt,.dat,.zip,*/*" multiple style="display: none;">
+
+        <div class="hud-row" id="statusRow">
+            <span class="hud-label" id="lblStatus">Status</span>
+            <select id="statusSelect" style="flex: 1;">
+                <option value="TROPICAL" id="optStatusTropical" selected>T - Tropical</option>
+                <option value="SUBTROPICAL" id="optStatusSubtropical">Z - Subtropical</option>
+                <option value="EXTRATROPICAL" id="optStatusExtratropical">X - Extratropical</option>
+            </select>
+        </div>
+
+        <div class="hud-row" id="intensityRow">
+            <span class="hud-label" id="lblIntensity">Intensity</span>
+            <select id="intensitySelect" style="flex: 1;">
+                <option value="UNK" id="optUNK">U - Unknown</option>
+                <option value="TD" id="optTD" selected>D - Tropical Depression</option>
+                <option value="TS" id="optTS">S - Tropical Storm</option>
+                <option value="CAT1" id="optCat1">1 - Cat 1</option>
+                <option value="CAT2" id="optCat2">2 - Cat 2</option>
+                <option value="CAT3" id="optCat3">3 - Cat 3</option>
+                <option value="CAT4" id="optCat4">4 - Cat 4</option>
+                <option value="CAT5" id="optCat5">5 - Cat 5</option>
+            </select>
+        </div>
+    </div>
+
+    <div id="coordsHud" class="coord-hud-panel">
+        <button id="btnCoordsToggle" class="coord-hud-toggle" type="button" title="Ẩn/hiện tọa độ">Coords</button>
+        <div class="coord-hud-content">
+        <div class="coord-storm-name" id="coordsStormName">STORM</div>
+        <span id="lblLat">Latitude: --</span>
+        <span id="lblLon">Longitude: --</span>
+        <div class="coord-status-metrics">
+            <div><span>WIND</span><strong id="coordsStatusWind">--</strong></div>
+            <div><span>PRESSURE</span><strong id="coordsStatusPressure">--</strong></div>
+        </div>
+        <div class="coord-status-phase" id="coordsStatusPhase">UNKNOWN</div>
+        <div id="coordEditRow" class="coord-edit-row" style="display: none;">
+            <label>Lat <input id="coordLatInput" type="number" step="0.01" min="-90" max="90" placeholder="Latitude"></label>
+            <label>Lon <input id="coordLonInput" type="number" step="0.01" min="-180" max="180" placeholder="Longitude"></label>
+            <button id="btnApplyCoords" type="button" class="btn-secondary">Apply</button>
+        </div>
+        </div>
+    </div>
+
+    <!-- Badge hiện camera zoom hiện tại (luôn hiện) —
+         chủ yếu để debug/canh Auto Zoom / Follow storm cho dễ thấy zoom đang ở mức nào. -->
+    <div id="zoomHud" title="Camera zoom hiện tại">Zoom: 1.00x</div>
+
+
+
+    <div id="welcomeModal" class="modal" style="display: none;">
+        <div class="modal-content welcome-content">
+            <h3 id="welcomeTitle">Welcome / Chào Mừng</h3>
+            <p id="welcomeMsg" style="margin-bottom: 10px; color: var(--label-color);">Please select your preferred language / Vui lòng chọn ngôn ngữ của bạn:</p>
+
+            <div class="setting-group welcome-language-group">
+                <select id="welcomeLangSelect">
+                    <option value="en" selected>English</option>
+                    <option value="vi">Tiếng Việt</option>
+                </select>
+            </div>
+
+            <div id="welcomeReadmeBody" class="readme-body welcome-readme-body"></div>
+
+            <div class="welcome-actions">
+                <button id="btnStartApp" class="btn-primary">Start / Bắt Đầu</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="helpModal" class="modal">
+        <div class="modal-content help-modal-content">
+            <button class="close-btn" id="btnCloseHelp">&times;</button>
+            <h3 id="helpTitle">Quick Controls Guide (PC)</h3>
+            <div id="helpBodyContent" class="help-body"></div>
+            <div class="help-readmore-row">
+                <button id="btnHelpReadme" class="btn-info">Read more</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="readmeModal" class="modal">
+        <div class="modal-content readme-modal-content">
+            <button class="close-btn" id="btnCloseReadme">&times;</button>
+            <h3 id="readmeTitle">Full User Guide</h3>
+            <div id="readmeBodyContent" class="readme-body"></div>
+            <div class="readme-footer">
+                <button id="btnCloseReadmeBottom" class="btn-secondary">Close</button>
+            </div>
+        </div>
+    </div>
+
+<div id="nodeEditorModal" class="modal" style="display:none;">
+    <div class="modal-content node-editor-modal-content">
+        <button class="close-btn" id="btnCloseNodeEditor">&times;</button>
+        <h3 id="nodeEditorTitle">Storm Node Editor</h3>
+        <div id="nodeEditorWarning" class="node-editor-warning" role="alert" aria-live="assertive" style="display:none;">
+            <span id="nodeEditorWarningIcon" class="node-editor-warning-icon">⚠</span>
+            <span id="nodeEditorWarningText" class="node-editor-warning-text"></span>
+            <button id="btnCloseNodeEditorWarning" class="node-editor-warning-close" type="button" title="Đóng">&times;</button>
+        </div>
+        <div class="node-editor-toolbar">
+            <div id="nodeEditorHint" class="node-editor-hint">5 wind inputs required. Peak nodes must also be confirmed.</div>
+            <label class="node-editor-toggle"><input type="checkbox" id="nodeEditorGuidance" checked> <span id="nodeEditorGuidanceLabel">Show input guidance</span></label>
+        </div>
+        <div id="nodeEditorStatus" class="node-editor-status"></div>
+        <div id="nodeEditorTable" class="node-editor-table-wrap"></div>
+        <div class="node-editor-footer">
+            <button id="btnInterpolateNodeRadii" class="btn-secondary" type="button" title="Fill in-between nodes by interpolating between the quadrant wind-radius values (NE/SE/SW/NW) you've set manually or imported from IBTrACS">Interpolate Wind Radii</button>
+            <button id="btnGenerateNodeWinds" class="btn-secondary" type="button">Generate / Recalculate</button>
+            <button id="btnSaveNodeEditor" class="btn-primary" type="button">Save changes</button>
+        </div>
+    </div>
+</div>
+
+
+<div id="logModal" class="modal">
+    <div class="modal-content log-modal-content">
+        <button class="close-btn" id="btnCloseLog">&times;</button>
+        <h3 id="logTitle">Storm Log</h3>
+
+        <div class="log-layout">
+            <div class="log-storms-panel">
+                <div id="logContainer" class="log-list"></div>
+            </div>
+
+            <aside class="name-bank-panel">
+                <div class="name-bank-header">
+                    <div>
+                        <strong id="nameBankTitle">Storm Name List</strong>
+                        <div id="nameBankHint" class="name-bank-hint">Imported or entered names</div>
+                    </div>
+                    <button id="btnClearNameBank" class="btn-danger name-bank-clear" type="button" title="Clear names">×</button>
+                </div>
+
+                <div class="name-bank-entry">
+                    <input id="nameBankInput" type="text" autocomplete="off" placeholder="Enter a name...">
+                    <button id="btnAddNameBank" class="btn-primary" type="button">+</button>
+                </div>
+
+                <input type="file" id="nameBankFileInput" accept=".txt,text/plain" style="display:none;">
+                <div class="name-bank-actions">
+                    <button id="btnImportNameBank" class="btn-info" type="button">📥 <span id="btnImportNameBankText">Import TXT</span></button>
+                    <button id="btnSaveNameBank" class="btn-secondary" type="button">💾 <span id="btnSaveNameBankText">Save TXT</span></button>
+                </div>
+
+                <div id="nameBankList" class="name-bank-list"></div>
+
+                <div class="pagasa-assign">
+                    <strong id="pagasaAssignTitle">Auto-assign PAGASA names</strong>
+                    <div id="pagasaAssignHint" class="name-bank-hint"></div>
+                    <textarea id="pagasaAssignInput" rows="4" autocomplete="off" spellcheck="false"></textarea>
+                    <input type="file" id="pagasaAssignFileInput" accept=".txt,text/plain" style="display:none;">
+                    <label class="pagasa-assign-check"><input type="checkbox" id="pagasaAssignOverwrite"> <span id="pagasaAssignOverwriteText">Overwrite existing</span></label>
+                    <div class="name-bank-actions">
+                        <button id="btnPagasaAssignImport" class="btn-info" type="button">📥 <span id="btnPagasaAssignImportText">Import TXT</span></button>
+                        <button id="btnPagasaAssign" class="btn-primary" type="button">Assign</button>
+                    </div>
+                    <div id="pagasaAssignResult" class="name-bank-hint"></div>
+                </div>
+
+                <div class="pagasa-assign">
+                    <strong id="nchmfAssignTitle">Auto-number NCHMF storms</strong>
+                    <div id="nchmfAssignHint" class="name-bank-hint"></div>
+                    <label class="pagasa-assign-check"><span id="nchmfAssignStartText">Start from</span> <input type="number" id="nchmfAssignStart" min="1" step="1" value="1" style="width:60px;"></label>
+                    <label class="pagasa-assign-check"><input type="checkbox" id="nchmfAssignOverwrite"> <span id="nchmfAssignOverwriteText">Overwrite existing</span></label>
+                    <div class="name-bank-actions">
+                        <button id="btnNchmfAssign" class="btn-primary" type="button">Assign</button>
+                    </div>
+                    <div id="nchmfAssignResult" class="name-bank-hint"></div>
+                </div>
+            </aside>
+        </div>
+    </div>
+</div>
+
+    <div id="settingsModal" class="modal">
+        <div class="modal-content settings-modal-content">
+            <button class="close-btn" id="btnCloseSettings">&times;</button>
+            <h3 id="settingsTitle">System Settings</h3>
+
+            <div class="settings-layout">
+            <nav class="settings-tabs" id="settingsTabs" role="tablist"></nav>
+            <div class="settings-pages" id="settingsPages">
+            <div class="settings-page" id="settingsPage_general" data-tab="general" data-vi="Chung" data-en="General" data-ico="⚙">
+            <div class="settings-section" id="settingsSectionGeneral">
+                <h4 class="settings-section-title" id="secGeneral" data-vi="Ngôn ngữ & Giao diện" data-en="Language & Theme">Language & Theme</h4>
+                <div class="setting-group">
+                    <label id="lblLang">Language</label>
+                    <select id="langSelect">
+                        <option value="en" selected>English</option>
+                        <option value="vi">Tiếng Việt</option>
+                    </select>
+                </div>
+
+                <div class="setting-group">
+                    <label id="lblTheme">Theme</label>
+                    <select id="themeSelect">
+                        <option value="dark" id="optThemeDark" selected>Dark Theme</option>
+                        <option value="light" id="optThemeLight">Light Theme</option>
+                    </select>
+                </div>
+            </div>
+            <div class="settings-section" id="settingsSectionUnits">
+                <h4 class="settings-section-title" id="secUnits" data-vi="Đơn vị hiển thị" data-en="Display Units">Display Units</h4>
+                <div class="setting-group">
+                    <label id="lblWindDisplayUnit">Wind Display Unit</label>
+                    <select id="windDisplayUnitSelect">
+                        <option value="kt">kt (knots)</option>
+                        <option value="mph">mph</option>
+                        <option value="kph" selected>kph (km/h)</option>
+                    </select>
+                </div>
+
+                <div class="setting-group">
+                    <label id="lblPressureDisplayUnit">Pressure Display Unit</label>
+                    <select id="pressureDisplayUnitSelect">
+                        <option value="hPa" selected>hPa</option>
+                        <option value="mb">mb</option>
+                    </select>
+                </div>
+            </div>
+
+            </div>
+
+            <div class="settings-page" id="settingsPage_track" data-tab="track" data-vi="Track & Polyline" data-en="Track & Polyline" data-ico="〰">
+            <div class="settings-section" id="settingsSectionTrack">
+                <h4 class="settings-section-title" id="secTrack" data-vi="Chỉnh sửa Track & Node" data-en="Track Editing & Nodes">Track Editing & Nodes</h4>
+                <div class="setting-group" style="display:none">
+                    <label id="lblSmoothTrack">Smooth Track Lines (Edit Mode)</label>
+                    <select id="smoothTrackSelect">
+                        <option value="off" id="optSmoothOff" selected>Disabled (Straight Lines)</option>
+                        <option value="on" id="optSmoothOn">Enabled (Curved Spline)</option>
+                    </select>
+                </div>
+
+                <div class="setting-group">
+                    <label id="lblShowNodes">Display Track Nodes</label>
+                    <select id="showNodesSelect">
+                        <option value="show" id="optNodesShow" selected>Show Nodes</option>
+                        <option value="hide" id="optNodesHide">Hide Nodes</option>
+                    </select>
+                </div>
+
+                <div class="setting-group" id="nodeScaleGroup">
+                    <label><span id="lblNodeScale">Node Size</span> <span id="valNodeScale">3.50x</span></label>
+                    <div class="slider-with-preview">
+                        <input type="range" id="nodeScaleControl" min="0.05" max="20" step="0.05" value="3.5">
+                        <span class="node-size-preview" id="previewNodeScale"></span>
+                    </div>
+                </div>
+            </div>
+            <div class="settings-section" id="settingsSectionPolyLook">
+                <h4 class="settings-section-title" id="secPolyLook" data-vi="Polyline: Kiểu nét & Độ dày" data-en="Polyline: Style & Thickness">Polyline: Style & Thickness</h4>
+                <div class="setting-group" id="polyWidthGroup">
+                    <label><span id="lblPolyWidth">Polyline Thickness</span> <span id="valPolyWidth">1.50x</span></label>
+                    <div class="slider-with-preview">
+                        <input type="range" id="polyWidthControl" min="0.05" max="15" step="0.05" value="1.5">
+                        <span class="poly-width-preview" id="previewPolyWidth" title="Preview"></span>
+                    </div>
+                </div>
+
+                <div class="setting-group" style="display:none">
+                    <label id="lblTrackLineStyle">Polyline Style (L / REM / EX)</label>
+                    <select id="trackLineStyleSelect">
+                        <option value="dashed" id="optTrackLineDashed">Dashed</option>
+                        <option value="solid" id="optTrackLineSolid" selected>Solid (REM = #BABABA)</option>
+                    </select>
+                </div>
+
+                <div class="setting-group" style="display:none">
+                    <label id="lblTrackColorLerp">Polyline Color Blend</label>
+                    <select id="trackColorLerpSelect">
+                        <option value="off" id="optTrackColorLerpOff" selected>Off (color by node grade)</option>
+                        <option value="on" id="optTrackColorLerpOn">Smooth lerp between nodes</option>
+                    </select>
+                </div>
+            </div>
+
+            </div>
+
+
+            <div class="settings-page" id="settingsPage_cone" data-tab="cone" data-vi="Nón dự báo" data-en="Forecast Cone" data-ico="⚑">
+            <div class="settings-section" id="settingsSectionCone">
+                <h4 class="settings-section-title" id="secWindCone" data-vi="Nón dự báo" data-en="Forecast Cone">Forecast Cone</h4>
+                <div class="setting-group">
+                    <label><span id="lblConeActive">Cone Opacity (Selected)</span> <span id="valConeActive">45%</span></label>
+                    <div class="slider-with-preview">
+                        <input type="range" id="coneActiveControl" min="0.0" max="1.0" step="0.05" value="0.45">
+                        <span id="previewConeActive" class="cone-preview-circle" style="opacity: 0.45;"></span>
+                    </div>
+                </div>
+
+                <div class="setting-group">
+                    <label><span id="lblConeInactive">Cone Opacity (Background)</span> <span id="valConeInactive">30%</span></label>
+                    <div class="slider-with-preview">
+                        <input type="range" id="coneInactiveControl" min="0.0" max="1.0" step="0.05" value="0.30">
+                        <span id="previewConeInactive" class="cone-preview-circle" style="opacity: 0.30;"></span>
+                    </div>
+                </div>
+
+                <div class="setting-group">
+                    <label><span id="lblConeWidth">Forecast Cone Width</span> <span id="valConeWidth">1.0x</span></label>
+                    <div class="slider-with-preview">
+                        <input type="range" id="coneWidthControl" min="0.3" max="2.5" step="0.1" value="1.0">
+                        <span id="previewConeWidth" class="cone-preview-circle" style="transform: scale(1.0);"></span>
+                    </div>
+                </div>
+
+                <div class="setting-group">
+                    <label id="lblToggleConeOutline">Cone Outline</label>
+                    <select id="coneOutlineToggle">
+                        <option value="on" id="optConeOutlineOn" selected>On</option>
+                        <option value="off" id="optConeOutlineOff">Off</option>
+                    </select>
+                </div>
+
+                <div class="setting-group">
+                    <label id="lblToggleConeNodeWidth">Cone Widening by Node</label>
+                    <select id="coneNodeWidthToggle">
+                        <option value="off" id="optConeNodeWidthOff" selected>Off</option>
+                        <option value="on" id="optConeNodeWidthOn">On</option>
+                    </select>
+                </div>
+
+                <div class="setting-group">
+                    <label><span id="lblConeNodeWidth">Cone Width Growth per Node</span> <span id="valConeNodeWidth">1.5px/node</span></label>
+                    <div class="slider-with-preview">
+                        <input type="range" id="coneNodeWidthControl" min="0" max="5" step="0.1" value="1.5">
+                    </div>
+                </div>
+            </div>
+
+            </div>
+
+            <div class="settings-page" id="settingsPage_map" data-tab="map" data-vi="Bản đồ & Camera" data-en="Map & Camera" data-ico="◈">
+            <div class="settings-section" id="settingsSectionMap">
+                <h4 class="settings-section-title" id="secMap" data-vi="Bản đồ nền & Lớp phủ" data-en="Map & Overlays">Map & Overlays</h4>
+                <div class="setting-group">
+                    <label id="lblBgImg">Background Map Image</label>
+                    <input type="file" id="bgInputModal" accept="image/*">
+                </div>
+
+                <!-- Basin boundaries / graticule / PAR / coastline injected here by basins.js -->
+                <div id="settingsMapDynamic"></div>
+            </div>
+            <div class="settings-section" id="settingsSectionCamera">
+                <h4 class="settings-section-title" id="secCamera" data-vi="Camera & Zoom" data-en="Camera & Zoom">Camera & Zoom</h4>
+                <div class="setting-group" style="margin-top: 10px;">
+                    <button id="btnResetCamModal" class="btn-info" style="padding: 6px;">Reset Camera Position</button>
+                </div>
+
+
+
+                <div class="setting-group">
+                    <label id="lblSmoothZoom">Smooth Zoom (mouse wheel)</label>
+                    <select id="smoothZoomSelect">
+                        <option value="off" id="optSmoothZoomOff">Disabled (instant steps)</option>
+                        <option value="on" id="optSmoothZoomOn">Enabled (animated like Auto Zoom)</option>
+                    </select>
+                </div>
+            </div>
+
+            </div>
+
+            </div><!-- /settings-pages -->
+            </div><!-- /settings-layout -->
+
+            <div class="settings-readmore-row">
+                <button id="btnSettingsReadme" class="btn-info" type="button">Read More</button>
+            </div>
+        </div>
+    </div>
+
+
+    <div id="notificationModal" class="modal">
+        <div class="modal-content" style="max-width: 320px; text-align: center;">
+            <button class="close-btn" id="btnCloseNotification">&times;</button>
+            <h3 id="notifTitle">Notification</h3>
+            <p id="notifMessage" style="margin: 15px 0; font-size: 13px;"></p>
+            <button id="btnOkNotification" class="btn-primary" style="padding: 6px 20px;">OK</button>
+        </div>
+    </div>
+
+
+
+    <div id="legend">
+        <b id="legendTitle">STORM SCALE</b>
+        <div class="legend-item"><div class="color-box" style="background:#C0C0C0;"></div> <span id="legUNK">Unknown</span></div>
+        <div class="legend-item"><div class="color-box" style="background:#6EC1EA;"></div> <span id="legTD">TD</span></div>
+        <div class="legend-item"><div class="color-box" style="background:#4DFFFF;"></div> <span id="legTS">TS</span></div>
+        <div class="legend-item"><div class="color-box" style="background:#FFFFD9;"></div> Cat 1</div>
+        <div class="legend-item"><div class="color-box" style="background:#FFD98C;"></div> Cat 2</div>
+        <div class="legend-item"><div class="color-box" style="background:#FF9E59;"></div> Cat 3</div>
+        <div class="legend-item"><div class="color-box" style="background:#FF738A;"></div> Cat 4</div>
+        <div class="legend-item"><div class="color-box" style="background:#A188FC;"></div> Cat 5</div>
+        <hr style="border:0; border-top:1px solid var(--hud-border); margin:4px 0;">
+        <div class="legend-item"><span style="display:inline-block;width:14px;text-align:center;color:#fff;font-size:12px;">●</span> <span id="legStatusTropical">Tropical</span></div>
+        <div class="legend-item"><span style="display:inline-block;width:14px;text-align:center;color:#fff;font-size:11px;">■</span> <span id="legStatusSubtropical">Subtropical</span></div>
+        <div class="legend-item"><span style="display:inline-block;width:14px;text-align:center;color:#fff;font-size:11px;">▲</span> <span id="legStatusExtratropical">Extratropical</span></div>
+        <hr style="border:0; border-top:1px solid var(--hud-border); margin:4px 0;">
+        <div class="legend-item"><div class="circle-box" id="legWind34Box" style="background:rgba(0,200,0,0.3); border:1px solid #00c800;"></div> <span id="legWind34">Wind 34kt</span></div>
+        <div class="legend-item"><div class="circle-box" id="legWind50Box" style="background:rgba(174,234,0,0.3); border:1px solid #AEEA00;"></div> <span id="legWind50">Wind 50kt</span></div>
+        <div class="legend-item"><div class="circle-box" id="legWind64Box" style="background:rgba(255,225,0,0.3); border:1px solid #FFE100;"></div> <span id="legWind64">Wind 64kt</span></div>
+    </div>
+
+
+
+
+
+
+
+    <canvas id="vetCanvas"></canvas>
+    <!-- Scripts: classic (non-module) => LOAD ORDER MATTERS, see README.md -->
+    <script src="src/core/state.js"></script>
+    <script src="src/ui/app-dialog.js"></script>
+    <script src="src/data/import-mode.js"></script>
+    <script src="src/data/load-dialog.js"></script>
+    <script src="src/core/i18n.js"></script>
+    <script src="src/core/config.js"></script>
+    <script src="src/core/wind-field.js"></script>
+    <script src="src/core/basins.js"></script>
+    <script src="src/core/track-utils.js"></script>
+    <script src="src/core/app.js"></script>
+    <script src="src/editor/canvas-core.js"></script>
+    <script src="src/editor/editor.js"></script>
+    <script src="src/render/scene-render.js"></script>
+    <script src="src/render/track-render.js"></script>
+    <script src="src/data/bulk-filter.js"></script>
+    <script src="src/data/bulk-run.js"></script>
+    <script src="src/data/bad-storm.js"></script>
+    <script src="src/data/import-hub.js"></script>
+    <script src="src/data/jma-number.js"></script>
+    <script src="src/data/ibtracs.js"></script>
+    <script src="src/data/natyphoon.js"></script>
+    <script src="src/data/best-track-sources.js"></script>
+    <script src="src/data/forecast.js"></script>
+<script>document.body.classList.add("mode-edit");document.getElementById("welcomeModal").style.display="flex";</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "name": "tc-maker-lite",
+  "version": "1.5.8",
+  "description": "Tropical Cyclone Maker Lite - web track editor",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "start": "npx --yes serve ."
+  },
+  "license": "ISC",
+  "type": "commonjs"
+}
