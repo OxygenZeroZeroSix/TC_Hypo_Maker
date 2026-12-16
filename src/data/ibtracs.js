@@ -111,7 +111,13 @@
     let jmaFailShown = false;
     async function lookupJmaNumber(points) {
         if (!window.TcmJmaNumber || !window.TcmJmaNumber.hasSource()) return null;
-        try { const r = await window.TcmJmaNumber.lookup(points); return r ? r.number : null; }
+        try {
+            const r = await Promise.race([
+                window.TcmJmaNumber.lookup(points),
+                new Promise((_, rej) => setTimeout(() => rej(new Error('JMA timeout')), 15000))
+            ]);
+            return r ? r.number : null;
+        }
         catch (e) {
             console.warn('[ibtracs] JMA number lookup failed', e);
             if (!jmaFailShown) { jmaFailShown = true; if (typeof showNotification === 'function') showNotification(t().jmaNumFail); }
@@ -139,7 +145,11 @@
     }
     const basinScheme = () => { const el = document.getElementById('ibtracsBasin'); return el ? el.value : 'WP'; };
     const pageCache = new Map();
-    const deadHosts = new Set();
+    const deadHosts = new Map();
+    const DEAD_COOLDOWN_MS = 45000;
+    // IBTrACS xếp mùa bão Nam Bán Cầu (SI/SP) theo năm kết thúc: mùa 2026-27 = "2027" (bắt đầu từ ~tháng 7).
+    // Nên danh sách năm tự thêm năm sau từ tháng 7 trở đi, và tự đổi theo đồng hồ máy.
+    function seasonMaxYear() { const d = new Date(); return d.getUTCFullYear() + (d.getUTCMonth() >= 6 ? 1 : 0); }
 
     function esc(s) {
         return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -198,7 +208,7 @@
         u => `https://corsproxy.io/?url=${encodeURIComponent(u)}`,
         u => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`,
     ];
-    const PER_CANDIDATE_TIMEOUT_MS = 9000;
+    const PER_CANDIDATE_TIMEOUT_MS = 15000;
 
     function withTimeout(ms) {
         const controller = new AbortController();
@@ -217,11 +227,12 @@
         PUBLIC_CORS_PROXIES.forEach(build => candidates.push(build(url)));
         candidates.push(url);
 
-        let lastErr = null;
+        let lastErr = null, anyTried = false;
         for (const candidate of candidates) {
             const host = candidate.replace(/^(https?:\/\/[^/?]+).*/, '$1');
-            if (deadHosts.has(host)) continue;
+            if ((deadHosts.get(host) || 0) > Date.now()) continue;
             const t = withTimeout(PER_CANDIDATE_TIMEOUT_MS);
+            anyTried = true;
             try {
                 const response = await fetch(candidate, { cache: 'no-store', signal: t.signal });
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -231,11 +242,12 @@
                 return text;
             } catch (e) {
                 lastErr = e;
-                deadHosts.add(host);
+                if (!/^HTTP 4(04|10)$/.test(String(e && e.message))) deadHosts.set(host, Date.now() + DEAD_COOLDOWN_MS);
             } finally {
                 t.clear();
             }
         }
+        if (!anyTried) { deadHosts.clear(); return fetchText(url); }
         throw new Error(`Không tải được trang NCICS qua bất kỳ proxy nào (đã thử ${candidates.length} cách). ${lastErr?.message || ''}`);
     }
 
@@ -265,7 +277,7 @@
 
         for (const a of anchors) {
             const href = a.getAttribute('href') || '';
-            const match = href.match(/[?&]name=(v04r01-[^&#]+)/i);
+            const match = href.match(/[?&]name=(v\d+r\d+-[^&#]+)/i);
             if (!match) continue;
 
             const sid = decodeURIComponent(match[1]);
@@ -665,7 +677,7 @@
         return parseYearPage(await fetchText(YEAR_PAGE(year)), year);
     }
 
-    async function loadStorm(storm) {
+    async function loadStorm(storm, opts) {
         const html = await fetchText(storm.href);
         const doc = new DOMParser().parseFromString(html, 'text/html');
         const table = findTableWithHeaders(doc, ['ISO_TIME', 'LAT', 'LON']);
@@ -673,14 +685,14 @@
         const rows = tableRows(table);
         const built = buildStorm(storm, rows);
         if (!built) throw new Error(t().notEnoughData(storm.name));
-        if (jmaNumOn()) built.jmaNumber = await lookupJmaNumber(built.points);
+        if (jmaNumOn() && !(opts && opts.lazyJma)) built.jmaNumber = await lookupJmaNumber(built.points);
         return built;
     }
 
     function yearOptions() {
-        const now = new Date().getUTCFullYear();
+        const cur = new Date().getUTCFullYear();
         let out = '';
-        for (let y = now; y >= 1842; y--) out += `<option value="${y}">${y}</option>`;
+        for (let y = seasonMaxYear(); y >= 1842; y--) out += `<option value="${y}"${y === cur ? ' selected' : ''}>${y}</option>`;
         return out;
     }
 
@@ -715,7 +727,7 @@
         document.getElementById('ibtracsLoad').onclick = refreshStorms;
         if (BF) {
             const syncBulkUI = () => { const y = document.getElementById('ibtracsYear'); if (y) y.disabled = bulkOn(); };
-            bulk = BF.mount(document.getElementById('ibtracsBulk'), { lang, loadHint: true, minYear: 1842, maxYear: new Date().getUTCFullYear(), onToggle: syncBulkUI, onChange: syncBulkUI });
+            bulk = BF.mount(document.getElementById('ibtracsBulk'), { lang, loadHint: true, minYear: 1842, maxYear: seasonMaxYear(), onToggle: syncBulkUI, onChange: syncBulkUI });
             bulk.setSchemes([basinScheme()]);
             document.getElementById('ibtracsBasin').addEventListener('change', () => bulk.setSchemes([basinScheme()]));
         }
@@ -817,7 +829,7 @@
         selectedStorm = null; renderStormList();
         status(tx => tx.statusFetchingStorm(base.name));
         try {
-            selectedStorm = await loadStorm(base);
+            selectedStorm = await loadStorm(base, { lazyJma: true });
             status(tx => tx.statusReadStorm(selectedStorm.points.length));
             renderStormList(); renderPreview();
         } catch (e) { console.error(e); status(tx => tx.statusReadError(e.message || e), true); }
@@ -832,7 +844,7 @@
 
     async function refreshBulk() {
         const f = bulk.filter, basin = document.getElementById('ibtracsBasin').value;
-        const years = BF.yearList(f, 1842, new Date().getUTCFullYear(), 250);
+        const years = BF.yearList(f, 1842, seasonMaxYear(), 250);
         currentStorms = []; selectedStorm = null; checkedSids.clear(); outcomes.clear(); renderStormList();
         if (!years.length) { status(tx => tx.statusBulkNeedYears, true); return; }
         const seq = ++bulkSeq, results = new Array(years.length), loadBtn = document.getElementById('ibtracsLoad');
@@ -890,7 +902,7 @@
             futurePoints: [],
             startTime: importedStartTime,
             isFinished: true,
-            source: 'NCICS IBTrACS v04r01',
+            source: 'NCICS IBTrACS ' + ((String(built.sid || '').match(/^v\d+r\d+/) || ['v04r01'])[0]),
             ibtracsSid: built.sid,
             ibtracsBasin: built.basin,
             ncicsUrl: built.href,

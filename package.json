@@ -1,6 +1,6 @@
 {
   "name": "tcm-hypo",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Tropical Cyclone Maker Hypo (TCM Hypo) - web track editor",
   "scripts": {
     "test": "node --test test/*.test.js",

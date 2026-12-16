@@ -183,6 +183,7 @@ async function loadBackgroundMap(url, level, keepCamera = false) {
     bgImage = loaded.size;
     bgBitmap = loaded.bitmap;
     isBgLoaded = true;
+    rebaseAllTracksToMap();
     if (!keepCamera) resetCamera();
     requestRedraw();
 }
@@ -584,12 +585,47 @@ function resizeCanvas() {
 }
 window.addEventListener('resize', resizeCanvas);
 
+// Toạ độ track là pixel của ảnh nền (bgImage). Nếu lúc lưu và lúc tải ảnh nền có kích thước khác nhau
+// (đổi mức độ nét, nền tuỳ chọn, trình duyệt giải mã nhỏ hơn...) thì track bị "teleport".
+// Nên khi lưu kèm mapW/mapH, khi tải thì quy đổi lại theo bản đồ đang dùng.
+function rebaseTrackToMap(trk) {
+    if (!trk || typeof trk !== 'object') return;
+    const mw = Number(trk.mapW), mh = Number(trk.mapH);
+    if (!(mw > 0 && mh > 0)) return;
+    if (typeof isBgLoaded === 'undefined' || !isBgLoaded || !(bgImage.width > 0) || !(bgImage.height > 0)) return;
+    const sx = bgImage.width / mw, sy = bgImage.height / mh;
+    if (Math.abs(sx - 1) > 1e-6 || Math.abs(sy - 1) > 1e-6) {
+        const fix = (p) => {
+            if (!p || typeof p !== 'object') return;
+            if (Number.isFinite(p.x)) p.x *= sx;
+            if (Number.isFinite(p.y)) p.y *= sy;
+            if (p.rq && typeof p.rq === 'object') {
+                for (const k of Object.keys(p.rq)) {
+                    if (Array.isArray(p.rq[k])) p.rq[k] = p.rq[k].map(v => Number.isFinite(v) ? v * sy : v);
+                }
+            }
+            if (Number.isFinite(p.r6)) p.r6 *= sy;
+            if (Number.isFinite(p.r10)) p.r10 *= sy;
+        };
+        (trk.pastPoints || []).forEach(fix);
+        (trk.futurePoints || []).forEach(fix);
+        (trk.futureBranches || []).forEach(b => { if (Array.isArray(b)) b.forEach(fix); });
+    }
+    delete trk.mapW; delete trk.mapH;
+}
+function rebaseAllTracksToMap() {
+    if (typeof appState !== 'undefined' && Array.isArray(appState.tracksList)) appState.tracksList.forEach(rebaseTrackToMap);
+}
+
 async function exportTracksToTxt() {
     updateStormNamesAndNumbers();
 
     const updatedTracksList = appState.tracksList.map(track => ({
         ...track,
-        startTime: track.startTime || new Date().toISOString()
+        startTime: track.startTime || new Date().toISOString(),
+        ...((track.mapW > 0 && track.mapH > 0)
+            ? { mapW: track.mapW, mapH: track.mapH }
+            : (isBgLoaded && bgImage.width > 0 ? { mapW: bgImage.width, mapH: bgImage.height } : {}))
     }));
 
     const dataStr = JSON.stringify(updatedTracksList, null, 2);
@@ -741,6 +777,7 @@ async function importMtsaveText(text) {
                 if (typeof AppConfig !== 'undefined' && AppConfig.normalizeLegacyWikiTrack) {
                     AppConfig.normalizeLegacyWikiTrack(trk);
                 }
+                rebaseTrackToMap(trk);
                 return trk;
             });
             const added = appState.tracksList.length;
