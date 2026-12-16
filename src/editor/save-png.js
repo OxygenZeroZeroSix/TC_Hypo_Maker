@@ -14,13 +14,17 @@
     let modal = null;
     let cleanBg = null;
 
+    let taintCache = null;
     function bgIsTainted() {
         if (typeof isBgLoaded === 'undefined' || !isBgLoaded || cleanBg) return false;
+        if (taintCache && taintCache.bmp === bgBitmap) return taintCache.v;
+        let v = false;
         try {
             const c = document.createElement('canvas'); c.width = c.height = 1;
-            const x = c.getContext('2d'); x.drawImage(bgBitmap, 0, 0, 1, 1); x.getImageData(0, 0, 1, 1);
-            return false;
-        } catch (e) { return true; }
+            const x = c.getContext('2d'); x.drawImage(bgBitmap, 0, 0, 1, 1, 0, 0, 1, 1); x.getImageData(0, 0, 1, 1);
+        } catch (e) { v = true; }
+        taintCache = { bmp: bgBitmap, v };
+        return v;
     }
 
     function viewSize() {
@@ -73,6 +77,34 @@
             requestRedraw();
         }
         return blobPromise;
+    }
+
+    function lodIsBlank(c) {
+        if (!c || !c.width || !c.height) return false;
+        try {
+            const x = c.getContext('2d');
+            return [[.25, .3], [.5, .5], [.75, .3], [.5, .7], [.2, .6]].every(([a, b]) => {
+                const d = x.getImageData(Math.floor(c.width * a), Math.floor(c.height * b), 1, 1).data;
+                return d[0] + d[1] + d[2] === 0;
+            });
+        } catch (e) { return false; }
+    }
+
+    async function repairMapAfterExport() {
+        if (typeof isBgLoaded === 'undefined' || !isBgLoaded || !bgBitmap) return;
+        if (!bgBitmap.width) {
+            if (typeof loadBackgroundMap === 'function' && typeof activeMapLevel !== 'undefined') await loadBackgroundMap('src/map.jpg', activeMapLevel, true);
+            return;
+        }
+        if (lodIsBlank(midResCanvas) || lodIsBlank(lowResCanvas)) {
+            await buildMapLevels(bgBitmap, bgImage.width);
+            requestRedraw();
+        }
+    }
+
+    function scheduleMapCheck() {
+        repairMapAfterExport().catch(() => { });
+        setTimeout(() => repairMapAfterExport().catch(() => { }), 1200);
     }
 
     function download(blob, W, H) {
@@ -178,7 +210,7 @@
             const why = err && err.name === 'SecurityError' ? L(' (canvas bị chặn xuất do bản đồ nạp từ file://)', ' (canvas export blocked: map loaded from file://)') : ' (' + (err && err.message || err) + ')';
             const msg = L('Không thể tạo ảnh', 'Could not create the image') + why;
             if (typeof showNotification === 'function') showNotification(msg); else alert(msg);
-        } finally { btn.disabled = false; }
+        } finally { btn.disabled = false; scheduleMapCheck(); }
     }
 
     function openDialog() {
@@ -195,6 +227,7 @@
         if (!$('pngW').value) { $('pngW').value = Math.round(v.w * 2); $('pngH').value = Math.round(v.h * 2); }
         refreshInfo();
         modal.style.display = 'flex';
+        scheduleMapCheck();
     }
 
     const btn = document.getElementById('btnSavePng');
