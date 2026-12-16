@@ -1,13 +1,8 @@
-// Kiểm tra chéo track IBTrACS với best track JMA (RSMC Tokyo) để lấy SỐ HIỆU quốc tế của bão (vd 2412 -> "202412").
-//   TcmJmaNumber.setSource(async () => textCủaBstAll)   // best-track-sources.js gắn nguồn tải bst_all.zip
-//   await TcmJmaNumber.lookup(points)                   // points: [{ timeMs, lat, lon }] -> { number, code, meanKm, n } | null
-// Phần thuần (không DOM/mạng): parseIndex / matchNumber -> test/jma-number.test.js.
-// Số JMA = 2 số cuối của năm + 2 số thứ tự (header "66666 2412 ..."); "0000" = chưa được đánh số -> bỏ qua.
 (function (root) {
     'use strict';
 
-    const MATCH_MAX_KM = 150;       // sai lệch vị trí trung bình tối đa để coi là cùng một cơn
-    const MAX_BRACKET_MS = 12 * 3600e3; // chỉ nội suy vị trí JMA giữa 2 quan trắc cách nhau <= 12h
+    const MATCH_MAX_KM = 150;
+    const MAX_BRACKET_MS = 12 * 3600e3;
 
     function parseIndex(text) {
         const storms = []; let cur = null;
@@ -48,7 +43,6 @@
         return 12742 * Math.asin(Math.min(1, Math.sqrt(a)));
     }
 
-    // Vị trí JMA tại thời điểm t (nội suy tuyến tính giữa 2 quan trắc kề nhau, xử lý vòng kinh độ 180).
     function posAt(pts, t) {
         if (t < pts[0].t || t > pts[pts.length - 1].t) return null;
         let lo = 0, hi = pts.length - 1;
@@ -62,7 +56,6 @@
         return { lat: a.lat + (b.lat - a.lat) * k, lon: a.lon + dlo * k };
     }
 
-    // points: track IBTrACS. Trả { number, code, meanKm, n } của cơn JMA khớp nhất, hoặc null nếu không có cơn nào đủ gần.
     function matchNumber(points, index, opts) {
         const maxKm = (opts && opts.maxKm) || MATCH_MAX_KM;
         const pts = (points || []).filter(p => p && Number.isFinite(p.timeMs) && Number.isFinite(p.lat) && Number.isFinite(p.lon));
@@ -89,7 +82,6 @@
     let source = null, cache = null;
     function setSource(fn) { source = typeof fn === 'function' ? fn : null; cache = null; }
     function hasSource() { return !!source; }
-    // Tải bst_all một lần (dùng chung cho mọi bão đang import song song); lỗi thì ném ra để nơi gọi báo, và lần sau thử lại.
     async function lookup(points) {
         if (!source) return null;
         if (!cache) cache = Promise.resolve().then(source).then(parseIndex).catch(e => { cache = null; throw e; });

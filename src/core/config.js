@@ -1,11 +1,5 @@
-// Shared configuration module (phase 1: behavior-preserving extraction)
 window.AppConfig = (() => {
-    // Shared generic fetch proxy (Cloudflare Worker), used by EVERY visitor of
-    // this app — not just the developer's machine. Deploy cloudflare-worker/worker.js
-    // (free tier, see cloudflare-worker/README.md) and paste the resulting
-    // *.workers.dev URL here. Leave as '' to skip straight to the public proxy
-    // fallbacks in src/data/ibtracs.js.
-    const NCICS_PROXY_URL = 'https://tc-maker-ncics-proxy.likyjuan0.workers.dev/'; // e.g. 'https://tc-maker-ncics-proxy.yourname.workers.dev'
+    const NCICS_PROXY_URL = 'https://tc-maker-ncics-proxy.likyjuan0.workers.dev/';
 
     const INTENSITY_CONFIG = {
             'UNK':  { color: '#C0C0C0', rank: 1 },
@@ -27,20 +21,9 @@ window.AppConfig = (() => {
         'SUBTROPICAL':   { shape: 'square',   key: 'Z' },
         'EXTRATROPICAL': { shape: 'triangle', key: 'X' }
     };
-    // VMin của TD: 24 mph (áp dụng cho cả track vẽ tay lẫn import IBTrACS).
-    // Làm tròn 2 chữ số thập phân giống nodeEditorRoundWind để so sánh không lệch.
     const TD_VMIN_MPH = 24;
-    const TD_VMIN_KT = Math.round(TD_VMIN_MPH / 1.15077945 * 100) / 100; // ≈ 20.86 kt
+    const TD_VMIN_KT = Math.round(TD_VMIN_MPH / 1.15077945 * 100) / 100;
 
-    // ---------------------------------------------------------------------
-    // Gió / áp suất ở HAI ĐẦU track khi thiếu dữ liệu (import hoặc nội suy):
-    //  - Thiếu ở CUỐI: không giữ phẳng giá trị của node thật cuối cùng nữa mà
-    //    giảm dần (gió) / tăng dần (áp) tới giá trị "tan" của node cuối track,
-    //    chọn ngẫu nhiên (tất định theo seed) theo cường độ node cuối.
-    //  - Thiếu ở ĐẦU: node đầu có gió/áp ngẫu nhiên hợp cấp độ, rồi tăng dần
-    //    (gió) / giảm dần (áp) tới node thật đầu tiên (giai đoạn hình thành).
-    //  Gió: L / REM 20-40 kph, EX 30-60 kph; cấp khác lấy ở phần thấp dải cấp.
-    // ---------------------------------------------------------------------
     const KPH_PER_KT = 1.852;
     const EDGE_WIND_KPH = { LOW: [20, 40], REM: [20, 40], EX: [30, 60] };
     const WIND_RANGE_KT = {
@@ -78,19 +61,14 @@ window.AppConfig = (() => {
         const key = String(cat || 'LOW').toUpperCase();
         const [lo, hi] = PRESSURE_PRIOR_HPA[key] || PRESSURE_PRIOR_HPA.LOW;
         const r = edgeHash01(seedText, tag);
-        const from = (key === 'LOW' || key === 'REM' || key === 'EX') ? lo : (lo + hi) / 2; // cấp mạnh: nửa yếu của dải
+        const from = (key === 'LOW' || key === 'REM' || key === 'EX') ? lo : (lo + hi) / 2;
         return Math.round((from + (hi - from) * r) * 10) / 10;
     }
     function smooth01(t) { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); }
 
-    // Đường dốc thô ở hai đầu track có thể vượt dải gió của Category. Trước đây mỗi node bị kẹp riêng vào
-    // dải nên cả đoạn dính cứng ở cận (VD node TD trước khi lên TS kẹt ở 33.999 kt = 39 mph). Ở đây mỗi đoạn
-    // liên tiếp cùng cấp mà có node ra ngoài dải được dựng lại thành 1 đường dốc mượt NẰM TRONG dải:
-    // đầu = giá trị node liền trước (kẹp vào dải), cuối = giá trị thô của node liền sau (kẹp vào dải).
-    // cats/raw theo thứ tự thời gian; before/after = giá trị cố định (anchor) ngay trước/sau đoạn (hoặc null).
     function fitWindRunsToBands(cats, raw, before, after) {
         const n = raw.length, out = raw.slice();
-        const ease = (s) => s + 0.5 * (smooth01(s) - s);   // nửa tuyến tính nửa smoothstep: không tạo bậc thang ở đầu mút
+        const ease = (s) => s + 0.5 * (smooth01(s) - s);
         let i = 0;
         while (i < n) {
             let j = i;
@@ -113,9 +91,6 @@ window.AppConfig = (() => {
         return out;
     }
 
-    // Tính giá trị ở hai đầu cho mảng điểm `pts` (đã sắp theo thời gian) khi anchor
-    // thật (đã có `key` hữu hạn) không phủ tới đầu / cuối. Trả { index: value } cho
-    // các node đầu/cuối cần điền; KHÔNG sửa pts. kind: 'wind' | 'pressure'.
     function computeEdgeFill(pts, key, kind, seedText, isAnchor) {
         const n = pts.length, out = {};
         const has = (p) => isAnchor ? isAnchor(p) : Number.isFinite(p && p[key]);
@@ -125,7 +100,7 @@ window.AppConfig = (() => {
         const wind = kind === 'wind';
         const edge = wind ? edgeWindKt : edgePressureMb;
         const clampTo = (cat, v) => { if (!wind) return v; const [lo, hi] = windRangeKt(cat); return Math.max(lo, Math.min(Number.isFinite(hi) ? hi : v, v)); };
-        if (f > 0) {   // hình thành: node đầu ngẫu nhiên, tăng dần (gió) / giảm dần (áp) tới anchor đầu
+        if (f > 0) {
             const vf = Number(pts[f][key]);
             let v0 = edge(pts[0].intensity, seedText, 'head');
             v0 = wind ? Math.min(v0, vf) : Math.max(v0, vf);
@@ -138,7 +113,7 @@ window.AppConfig = (() => {
                 for (let i = 0; i < f; i++) out[i] = clampTo(pts[i].intensity, v0 + (vf - v0) * smooth01(i / f));
             }
         }
-        if (l < n - 1) {   // tan: giảm dần (gió) / tăng dần (áp) từ anchor cuối tới node cuối
+        if (l < n - 1) {
             const vl = Number(pts[l][key]);
             let vEnd = edge(pts[n - 1].intensity, seedText, 'tail');
             vEnd = wind ? Math.min(vEnd, vl) : Math.max(vEnd, vl);
@@ -154,8 +129,6 @@ window.AppConfig = (() => {
         }
         return out;
     }
-    // Dùng khi import: điền hai đầu bằng đường cong trên (không đụng node đã có giá trị),
-    // phần còn lại (khoảng trống GIỮA các node thật) vẫn do hàm "gần nhất" cũ lo.
     function fillTrackEdges(pts, key, sourceKey, kind, seedText) {
         const fill = computeEdgeFill(pts, key, kind, seedText);
         for (const idx in fill) {

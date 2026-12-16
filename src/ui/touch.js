@@ -1,7 +1,3 @@
-// Cảm ứng cho canvas: quy đổi touch -> chuột (giữ nguyên logic editor) + pinch zoom/pan 2 ngón.
-//  - 1 ngón: kéo = pan / kéo điểm; chạm = thêm điểm thường; chạm 2 lần nhanh = bỏ chọn track
-//  - Nhấn giữ ~0.45s = chuột phải (thêm điểm dự báo; nhấn giữ trên điểm rồi kéo = kéo bán kính gió)
-//  - 2 ngón: pinch zoom + pan
 (function () {
     const cv = document.querySelector('canvas');
     if (!cv) return;
@@ -10,7 +6,6 @@
 
     const fire = (type, x, y, button, detail) => cv.dispatchEvent(new MouseEvent(type, {
         bubbles: true, cancelable: true, clientX: x, clientY: y, button, buttons: type === 'mouseup' ? 0 : (button === 2 ? 2 : 1), detail: detail || 0 }));
-    // mouseup "huỷ": nhích >3px để editor coi là đã kéo (không thêm điểm), rồi trả lại vị trí
     const cancelLeft = (x, y) => { fire('mousemove', x + 6, y, 0); fire('mousemove', x, y, 0); fire('mouseup', x, y, 0); };
     const pt = t => ({ x: t.clientX, y: t.clientY });
     const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
@@ -73,7 +68,6 @@
     cv.addEventListener('touchend', end, { passive: false });
     cv.addEventListener('touchcancel', e => { clearTimeout(timer); if (mode === 'one' && cur) cancelLeft(cur.x, cur.y); mode = null; }, { passive: false });
 
-    // Nút ⓘ bật/tắt chú giải (chỉ hiện trên mobile qua CSS)
     const lg = document.getElementById('legend');
     if (lg) {
         const b = document.createElement('button');

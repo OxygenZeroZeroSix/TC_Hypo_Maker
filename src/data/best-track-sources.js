@@ -1,15 +1,11 @@
-// Best-track importers cho JMA (RSMC Tokyo) và JTWC, gắn vào nút Import chung (import-hub.js).
-//  - JMA : tải bst_all.zip (1951 → nay) rồi chọn năm → bão. Gió 10 phút, quy đổi sang 1 phút như IBTrACS.
-//  - JTWC: chọn file .zip/.dat (best track ATCF, vd bwp132000.dat hoặc cả zip của năm) hoặc dán URL; chọn bão → import.
-// Dùng lại hậu xử lý và parser ATCF của natyphoon.js qua window.TcmTrackTools. Giao diện dùng lại style .ibtracs-*.
 (function () {
     'use strict';
     const T = window.TcmTrackTools;
-    const BF = window.TcmBulkFilter; // bộ lọc import hàng loạt (bulk-filter.js); thiếu thì chỉ mất tính năng lọc
+    const BF = window.TcmBulkFilter;
     if (!T || !window.ImportHub) { console.warn('[best-track-sources] thiếu TcmTrackTools/ImportHub, bỏ qua JMA/JTWC'); return; }
 
     const JMA_ZIP_URL = 'https://www.jma.go.jp/jma/jma-eng/jma-center/rsmc-hp-pub-eg/Besttracks/bst_all.zip';
-    const WIND_10_TO_1MIN = 1.1359; // cùng hệ số với IBTrACS importer
+    const WIND_10_TO_1MIN = 1.1359;
     const ORDER = ['LOW', 'TD', 'SD', 'TS', 'SS', 'CAT1', 'CAT2', 'CAT3', 'CAT4', 'CAT5'];
 
     const TEXT = {
@@ -74,7 +70,6 @@
     const t = () => TEXT[lang()];
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-    // ---------- tải byte + giải nén zip ----------
     const bytesCache = new Map();
     async function fetchBytes(url) {
         if (bytesCache.has(url)) return bytesCache.get(url);
@@ -126,7 +121,6 @@
         const stream = new Blob([en.data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
         return dec.decode(new Uint8Array(await new Response(stream).arrayBuffer()));
     }
-    // bytes (zip hoặc text thuần) -> [{name, text}] chỉ gồm file có đuôi hợp lệ
     async function textsFromBytes(bytes, nameHint, extRe) {
         const isZip = bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
         if (!isZip) return [{ name: nameHint || 'file', text: dec.decode(bytes) }];
@@ -138,14 +132,12 @@
         return out;
     }
 
-    // Nguồn bst_all cho việc kiểm tra chéo số JMA khi import IBTrACS (jma-number.js); dùng chung fetchBytes/bytesCache với modal JMA.
     if (window.TcmJmaNumber) window.TcmJmaNumber.setSource(async () => {
         const files = await textsFromBytes(await fetchBytes(JMA_ZIP_URL), 'bst_all.txt', /\.txt$/i);
         if (!files.length) throw new Error('No .txt in bst_all.zip');
         return files.map(f => f.text).join('\n');
     });
 
-    // ---------- JMA ----------
     function parseJma(text) {
         const storms = []; let cur = null;
         for (const raw of String(text).split(/\r?\n/)) {
@@ -174,7 +166,7 @@
             if (s.rows.length < 2) continue;
             s.startMs = s.rows[0].timeMs; s.endMs = s.rows.at(-1).timeMs;
             s.year = new Date(s.startMs).getUTCFullYear();
-            s.key = `${s.code}@${s.startMs}`; // mã quốc tế có thể trùng (vd 0000) -> thêm thời điểm bắt đầu để mỗi bão một key riêng
+            s.key = `${s.code}@${s.startMs}`;
             s.maxWind = Math.round(Math.max(0, ...s.rows.map(r => r.wind10 || 0)) * WIND_10_TO_1MIN);
             { const pv = s.rows.map(r => r.pressureMb).filter(x => x > 0); s.minPres = pv.length ? Math.min(...pv) : null; }
             s.scheme = 'WP';
@@ -189,7 +181,6 @@
             const world = T.geoToPoint(r.lat, r.lon);
             if (!world) continue;
             let wind = r.wind10 != null ? Math.round(r.wind10 * WIND_10_TO_1MIN) : undefined;
-            // JMA phân loại TD ≤ 33 kt (10 phút): giữ gió quy đổi không vượt ngưỡng TD của app để cấp và gió khớp nhau.
             if (r.grade === 2 && Number.isFinite(wind)) wind = Math.min(wind, 33);
             const nature = r.grade === 6 ? 'EX' : (r.grade === 2 ? 'TD' : 'TS');
             let intensity = T.intensityFromWind(wind, nature);
@@ -202,7 +193,6 @@
             });
         }
         if (points.length < 2) return null;
-        // Nhận diện bão lỗi trên dữ liệu THÔ, trước finalizeTrackPoints (ép 2 node đầu = L, điền gió thiếu).
         const badScan = window.TcmBadStorm ? window.TcmBadStorm.scan(points) : null;
         T.finalizeTrackPoints(points, 'jma:' + s.code);
         return {
@@ -212,17 +202,13 @@
         };
     }
 
-    // ---------- JTWC (ATCF b-deck) ----------
     function scanAtcf(text, fileName) {
-        // Gom theo basin+số bão; tách thành bão riêng khi hai dòng liên tiếp cách nhau > 30 ngày (file nhiều năm).
         const byId = new Map();
         for (const raw of String(text).split(/\r?\n/)) {
             const line = raw.trim();
             if (!line || line.startsWith('#')) continue;
             const f = line.split(',').map(v => v.trim());
             if (f.length < 10) continue;
-            // Cột 5 là nguồn (BEST, JMA, OPC, IMD...): nhận tất cả, chỉ bỏ dòng dự báo (tau != 0).
-            // Ghi lại thành BEST để parseAtcfCore phía sau cũng nhận.
             if (Number.isFinite(Number(f[5])) && Number(f[5]) !== 0) continue;
             f[4] = 'BEST';
             const ms = /^\d{10}(\d{2})?$/.test(f[2]) ? Date.UTC(+f[2].slice(0, 4), +f[2].slice(4, 6) - 1, +f[2].slice(6, 8), +f[2].slice(8, 10), f[2].length === 12 ? +f[2].slice(10, 12) : 0) : NaN;
@@ -242,7 +228,6 @@
                 if (!seg.length) return;
                 const times = [...new Set(seg.map(r => r.ms))];
                 if (times.length >= 2) {
-                    // key (so trùng) kèm thời điểm bắt đầu: mã invest 90-99 được dùng lại cho nhiều hệ thống khác nhau trong năm; code (hiển thị) giữ nguyên.
                     const year = new Date(times[0]).getUTCFullYear(), key = `${basin}${num}${year}`;
                     let name = '';
                     for (const r of seg) if (r.nm && r.nm !== 'INVEST' && r.nm !== 'NONAME') name = r.nm;
@@ -277,9 +262,6 @@
         };
     }
 
-    // ----- HURDAT2 (NHC) -> các dòng ATCF BEST, rồi dùng lại scanAtcf / parseAtcfCore của JTWC -----
-    // Header: "AL132025,  MELISSA,  49," ; dòng số liệu: "20251021, 0600,  , TS, 14.0N,  70.0W,  40, 1003, <12 bán kính 34/50/64 NE,SE,SW,NW>, [RMW]".
-    // Thiếu: gió -99, áp/bán kính -999 => 0 (quy ước ATCF). Mốc ngoài 00/06/12/18Z bị bỏ vì ATCF chỉ có giờ tròn.
     function hurdat2ToAtcf(text, keepOffHour) {
         const out = [];
         let basin = '', cy = '', name = '';
@@ -287,8 +269,6 @@
         for (const raw of String(text).split(/\r?\n/)) {
             const line = raw.trim(); if (!line) continue;
             const f = line.split(',').map(v => v.trim());
-            // Số hiệu có thể là chữ+số (WPA0, WPB1: invest) và có thể TRÙNG giữa nhiều hệ thống (WP99 = LPA01a, LPA05a...):
-            // mỗi header là MỘT bão riêng, nên lần lặp lại được thêm hậu tố để scanAtcf không gộp chúng thành một track.
             const h = /^([A-Z]{2})([A-Z0-9]{2})(\d{4})$/.exec(f[0]);
             if (h && f.length >= 3 && !/^\d{8}$/.test(f[0])) {
                 basin = h[1]; cy = h[2];
@@ -316,7 +296,6 @@
         return b;
     }
 
-    // ----- Wikipedia (HURDAT2 mở rộng) -> dùng lại hurdat2ToAtcf, thêm bước làm sạch text dán từ trang web -----
     function cleanWikiText(text) {
         return String(text).replace(/^\uFEFF/, '').replace(/\u00a0/g, ' ').replace(/<\/?pre[^>]*>/gi, '')
             .split(/\r?\n/).map(l => l.replace(/^[\s|*]+/, '')).join('\n');
@@ -328,9 +307,7 @@
         return b;
     }
 
-    // ---------- phát hiện track trùng (trùng tọa độ node) ----------
     const _coordKey = p => Math.round(p.lat * 10) + '|' + Math.round((((p.lon % 360) + 360) % 360) * 10);
-    // Trả về index track đang có trong Log mà phần lớn node trùng tọa độ (làm tròn 0.1°) với track sắp nhập; -1 nếu không có.
     function findDuplicateTrackIdx(b) {
         const np = (b.points || []).filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lon));
         if (np.length < 3) return -1;
@@ -351,14 +328,13 @@
         en: { title: 'Duplicate track', msg: (n, ex) => `Track "${n}" has the same node coordinates as "${ex}" already in the Log. What should happen?`,
               replace: 'Replace', both: 'Keep both', skip: 'Skip', replaceAll: 'Replace all', skipAll: 'Skip all' }
     };
-    // Hỏi người dùng; trả 'replace' | 'both' | 'skip'. many = còn nhiều track phía sau (hiện thêm nút "tất cả").
     async function askDuplicate(b, exName, many) {
         if (!window.AppDialog || !window.AppDialog.choose) return 'both';
         const x = DUP_TX[appState.currentLang === 'en' ? 'en' : 'vi'];
         const choices = [{ value: 'replace', label: x.replace, danger: true }, { value: 'both', label: x.both, primary: true }, { value: 'skip', label: x.skip }];
         if (many) choices.push({ value: 'replaceAll', label: x.replaceAll, danger: true }, { value: 'skipAll', label: x.skipAll });
         const v = await window.AppDialog.choose({ title: x.title, message: x.msg(b.name, exName), choices });
-        return v || 'skip';   // đóng hộp thoại = bỏ qua
+        return v || 'skip';
     }
     function removeTrackAt(idx) {
         appState.tracksList.splice(idx, 1);
@@ -366,7 +342,6 @@
         else if (appState.activeTrackIndex > idx) appState.activeTrackIndex--;
     }
 
-    // ---------- tạo track trong app ----------
     function addTrack(b) {
         const pts = b.points.map(p => (typeof AppConfig !== 'undefined' && AppConfig.normalizeLegacyWikiPoint)
             ? AppConfig.normalizeLegacyWikiPoint({ ...p }) : { ...p });
@@ -386,27 +361,24 @@
         saveState();
     }
 
-    // ---------- giao diện dùng chung ----------
     function makeSource(cfg) {
         const id = 'btsrc_' + cfg.id;
         let storms = [], checked = new Set(), busy = false, lastStatus = null, bulk = null;
         const bulkOn = () => !!(bulk && bulk.filter.on);
         const stOf = s => ({ year: s.year, maxWind: s.maxWind, minPres: s.minPres, scheme: s.scheme });
         const btKey = s => id + ':' + s.key;
-        // "Đã nhập" tính theo track hiện đang có trong app: xoá track khỏi Log thì bão đó import lại được.
         const isImp = s => !(window.TcmImportMode && window.TcmImportMode.pendingReplace && window.TcmImportMode.pendingReplace()) && (appState.tracksList || []).some(tr => tr && tr.btKey === btKey(s));
         const $ = suffix => document.getElementById(id + suffix);
 
         function status(fn, err) { lastStatus = { fn, err }; const e = $('Status'); if (e) { e.textContent = fn(t()); e.classList.toggle('error', !!err); } }
         function years() { return [...new Set(storms.map(s => s.year))].sort((a, b) => b - a); }
         function visible() {
-            const bo = bulkOn(); // chế độ hàng loạt: bỏ ô chọn năm đơn, áp bộ lọc lên cả danh sách
+            const bo = bulkOn();
             const y = bo ? 'all' : $('Year').value, q = $('Search').value.trim().toLowerCase();
             return storms.filter(s => (y === 'all' || String(s.year) === y) &&
                 (!q || `${s.name} ${s.code}`.toLowerCase().includes(q)) &&
                 (!bo || BF.matches(stOf(s), bulk.filter)));
         }
-        // Chế độ hàng loạt: tick sẵn mọi bão khớp lọc (chưa nhập) — đổi bộ lọc thì tick lại theo bộ lọc.
         function autoCheck() { checked.clear(); for (const s of visible()) if (!isImp(s)) checked.add(s.key); }
         function setStorms(list) {
             storms = [...new Map(list.map(s => [s.key, s])).values()].sort((a, b) => a.startMs - b.startMs); checked.clear();
@@ -430,7 +402,7 @@
             }).join('') : `<div class="ibtracs-empty">${esc(tx.empty)}</div>`;
             list.querySelectorAll('.ibtracs-storm-check').forEach(cb => cb.onchange = () => { cb.checked ? checked.add(cb.dataset.k) : checked.delete(cb.dataset.k); render(); });
             const sa = $('SelectAll'), cand = vis.filter(s => !isImp(s)), n = cand.filter(s => checked.has(s.key)).length;
-            const pending = storms.filter(s => checked.has(s.key) && !isImp(s)).length; // chỉ đếm bão thật sự import được
+            const pending = storms.filter(s => checked.has(s.key) && !isImp(s)).length;
             sa.checked = cand.length > 0 && n === cand.length; sa.indeterminate = n > 0 && n < cand.length; sa.disabled = busy || !cand.length;
             const ib = $('Import'); ib.textContent = tx.import(pending); ib.disabled = busy || !pending;
         }
@@ -448,25 +420,24 @@
             const plan = window.TcmImportMode ? await window.TcmImportMode.begin() : { apply() { } };
             if (!plan) { busy = false; render(); return { cancelled: true }; }
             let ok = 0, bad = 0, skippedDup = 0, dupAll = null;
-            const badSession = window.TcmBadStorm ? window.TcmBadStorm.session() : null; // blacklist bão lỗi của lượt import này
+            const badSession = window.TcmBadStorm ? window.TcmBadStorm.session() : null;
             const skipBad = !!(bulk && bulk.filter.skipBad);
             try {
                 for (let i = 0; i < queue.length; i++) {
                     const s = queue[i];
                     try {
                         status(x => x.importing(s.name || s.code, i + 1, queue.length));
-                        await new Promise(r => setTimeout(r, 0)); // nhường UI vẽ trạng thái
+                        await new Promise(r => setTimeout(r, 0));
                         const b = cfg.build(s);
                         if (!b) throw new Error('No data');
                         if (badSession && b.badScan && b.badScan.bad) {
                             badSession.add({ name: s.name || s.code, id: s.code + (s.year ? ' ' + s.year : '') }, b.badScan, skipBad);
-                            if (skipBad) { checked.delete(s.key); continue; } // bão lỗi + bật "không import bão lỗi": chỉ ghi blacklist
+                            if (skipBad) { checked.delete(s.key); continue; }
                         }
                         b.extra = Object.assign({}, b.extra, { btKey: btKey(s) });
-                        // Trùng tọa độ node với track đang có: hỏi thay thế / giữ cả hai / bỏ qua (không hỏi nếu sắp \"xóa rồi nhập\").
                         const willClear = !!(plan.pending && plan.pending());
                         const di = willClear ? -1 : findDuplicateTrackIdx(b);
-                        if (di < 0 && isImp(s)) { skippedDup++; checked.delete(s.key); continue; }   // đã nhập trước đó (cùng btKey), tọa độ khác => như cũ: bỏ qua
+                        if (di < 0 && isImp(s)) { skippedDup++; checked.delete(s.key); continue; }
                         if (di >= 0) {
                             let act = dupAll || await askDuplicate(b, appState.tracksList[di].name || '—', i < queue.length - 1);
                             if (act === 'replaceAll') { dupAll = act = 'replace'; } else if (act === 'skipAll') { dupAll = act = 'skip'; }
@@ -478,7 +449,7 @@
                     checked.delete(s.key);
                 }
             } finally {
-                busy = false; // luôn nhả cờ busy, dù có lỗi bất ngờ -> nút Import không bao giờ bị kẹt
+                busy = false;
             }
             try {
                 if (typeof updateStormNamesAndNumbers === 'function') updateStormNamesAndNumbers();
@@ -486,7 +457,7 @@
                 if (typeof requestRedraw === 'function') requestRedraw();
             } catch (e) { console.error(e); }
             render(); status(x => x.done(ok, queue.length, bad), ok === 0);
-            if (badSession) badSession.report(); // báo lại bão lỗi sau khi import xong
+            if (badSession) badSession.report();
             return { ok, bad, total: queue.length, skippedDup };
         }
         function ensureUI() {
@@ -532,8 +503,6 @@
         }
         function openModal() { ensureUI(); applyText(); document.getElementById(id + 'Modal').style.display = 'flex'; if (cfg.onOpen) cfg.onOpen({ $, runLoad, getCount: () => storms.length }); }
         function closeModal() { const m = document.getElementById(id + 'Modal'); if (m) m.style.display = 'none'; }
-        // Nút Load chung đưa danh sách bão đã đọc từ file vào đây: direct + đúng 1 bão -> nhập luôn (không mở bảng);
-        // còn lại mở bảng chọn như khi bấm nguồn trong menu Import.
         async function loadList(list, opts) {
             ensureUI(); applyText();
             setStorms(list.slice()); status(x => x.loaded(list.length));
@@ -541,7 +510,7 @@
             const todo = storms.slice(), name = (todo[0] || storms[0]).name || (todo[0] || storms[0]).code;
             for (const s of todo) checked.add(s.key);
             const r = await importChecked();
-            if (r && !r.ok && !r.bad && r.skippedDup) return { dup: true, name };   // tất cả đều đã có / bị bỏ qua
+            if (r && !r.ok && !r.bad && r.skippedDup) return { dup: true, name };
             return Object.assign({ name }, r || { skipped: true });
         }
         return { open: openModal, applyText, loadList };
@@ -553,7 +522,6 @@
         return out;
     }
 
-    // ----- JMA -----
     const jmaSrc = makeSource({
         id: 'jma', build: buildJma,
         initControls({ $, runLoad }) {
@@ -585,7 +553,6 @@
         onOpen({ getCount }) { if (!getCount()) jmaSrc.loadAuto(); }
     });
 
-    // ----- JTWC -----
     const jtwcSrc = makeSource({
         id: 'jtwc', build: buildJtwc, idleStatus: x => x.jtwc.pick,
         initControls({ $, runLoad }) {
@@ -617,7 +584,6 @@
         }
     });
 
-    // ----- HURDAT2 (NHC) -----
     const hurdatSrc = makeSource({
         id: 'hurdat2', build: buildHurdat2, idleStatus: x => x.hurdat2.pick,
         initControls({ $, runLoad }) {
@@ -649,7 +615,6 @@
         }
     });
 
-    // ----- Wikipedia (dán text hoặc chọn file .txt) -----
     const wikiSrc = makeSource({
         id: 'wiki', build: buildWiki, idleStatus: x => x.wiki.pick,
         initControls({ $, runLoad }) {
@@ -674,7 +639,6 @@
                 runLoad(async () => parseTexts([{ name: 'paste.txt', text: txt }]));
             };
             row.querySelector('#btsrc_wiki_ReadBtn').onclick = readPaste;
-            // Dán xong là đọc luôn (không cần bấm thêm nút).
             row.querySelector('#btsrc_wiki_Text').addEventListener('paste', () => setTimeout(readPaste, 0));
         },
         applyText({ c }) {
@@ -694,9 +658,6 @@
     ImportHub.register({ id: 'hurdat2', label: 'NHC HURDAT2', desc: DESC.hurdat2, open: hurdatSrc.open });
     ImportHub.register({ id: 'wiki', label: 'Wikipedia', desc: DESC.wiki, open: wikiSrc.open });
 
-    // ---------- Load hub: MỘT nút Load, chọn file là tự nhận diện định dạng ----------
-    // Nhận: .mtsave (JSON), JMA bst_all, JTWC/ATCF best track (.dat), HURDAT2, Wikipedia (HURDAT2 mở rộng), hoặc .zip chứa các file đó.
-    // 1 bão -> nhập luôn; nhiều bão -> mở bảng chọn của nguồn tương ứng (tick rồi Import).
     const LOAD_TEXT = {
         vi: {
             recog: (label, name) => `Nhận diện: ${label} → đã nhập "${name}".`,
@@ -722,7 +683,6 @@
     const LABELS = { jma: 'JMA (RSMC Tokyo)', jtwc: 'JTWC / ATCF', hurdat2: 'NHC HURDAT2', wiki: 'Wikipedia (HURDAT2)' };
     const LT = () => LOAD_TEXT[lang()];
     const RE_HURDAT_HDR = /^[A-Z]{2}\d{6}\s*,[^,]*,\s*\d+\s*,?\s*$/, RE_HURDAT_ROW = /^\d{8}\s*,\s*\d{4}\s*,/;
-    // text -> 'mtsave' | 'jma' | 'jtwc' (ATCF BEST) | 'hurdat' | 'atcf-forecast' | null
     function detectFormat(text) {
         const s = String(text).replace(/^\uFEFF/, '');
         const c = s.trimStart()[0];
@@ -740,15 +700,12 @@
         }
         return best ? 'jtwc' : (hur ? 'hurdat' : (other ? 'atcf-forecast' : null));
     }
-    // text -> { kind, src, storms }. HURDAT: file nhiều bão / tên có "hurdat" = bản chính thức (bỏ mốc lẻ phút);
-    // 1 bão = track dán/trích từ Wikipedia (giữ cả mốc lẻ phút như lúc đổ bộ).
     function parseText(text, name) {
         const kind = detectFormat(text);
         if (kind === 'jma') return { kind, src: 'jma', storms: parseJma(text) };
         if (kind === 'jtwc') return { kind, src: 'jtwc', storms: scanAtcf(text, name) };
         if (kind === 'hurdat') {
             const nh = (String(text).match(/^[\s|*]*[A-Z]{2}\d{6}\s*,/gm) || []).length;
-            // text dán tay ('paste.txt'): coi như Wikipedia, giữ cả mốc lẻ phút dù có nhiều bão
             const official = name !== 'paste.txt' && (nh >= 2 || /hurdat/i.test(name || ''));
             return { kind, src: official ? 'hurdat2' : 'wiki', storms: scanAtcf(hurdat2ToAtcf(cleanWikiText(text), !official), name) };
         }
@@ -772,11 +729,10 @@
                 const m = groups.get(r.src) || new Map();
                 for (const s of r.storms) if (!m.has(s.key)) m.set(s.key, s);
                 groups.set(r.src, m);
-                if (r.storms.length > 1) multiSrc.add(r.src); // file chứa nhiều bão -> cho tick chọn
+                if (r.storms.length > 1) multiSrc.add(r.src);
             }
             if (!hit) unknown.push(f.name);
         }
-        // Nhiều file .mtsave: gộp thành một danh sách; file hỏng thì báo riêng, các file còn lại vẫn nhập.
         let mtsaveText = mtsaves.length === 1 ? mtsaves[0].text : null;
         if (mtsaves.length > 1) {
             const all = [];
@@ -790,7 +746,6 @@
             if (all.length) mtsaveText = JSON.stringify(all);
         }
         for (const n of unknown) notes.push(tx.unknown(n));
-        // Mỗi file 1 bão -> nhập thẳng hết; có file nhiều bão -> mở bảng chọn của nguồn đó.
         const multis = [], direct = [], done = [];
         for (const id of ['jma', 'jtwc', 'hurdat2', 'wiki']) {
             const m = groups.get(id); if (!m || !m.size) continue;
@@ -821,7 +776,6 @@
     window.TcmLoadFiles = loadFiles;
     window.TcmLoadHub = { detectFormat, parseText, loadFiles, sources: loadSources };
 
-    // Đổi ngôn ngữ: ImportHub.refresh() được gọi từ refreshIBTracsLanguage; cập nhật luôn modal JMA/JTWC.
     const prevRefresh = ImportHub.refresh;
     ImportHub.refresh = function () { prevRefresh(); jmaSrc.applyText(); jtwcSrc.applyText(); hurdatSrc.applyText(); wikiSrc.applyText(); };
 })();

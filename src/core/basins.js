@@ -1,12 +1,3 @@
-// =============================================================================
-// BASIN (vùng bão) theo quy ước WMO / IBTrACS: NA, EP, CP (v266: Trung TBD, 140°W-180°), WP, NI, SI, SP.
-//  - Ranh giới vẽ trên bản đồ (nét đứt + nhãn) khi bật trong Settings.
-//  - resolveTrackBasin(): tự xác định basin của 1 track từ VỊ TRÍ bão
-//    (điểm gió mạnh nhất) khi người dùng chưa chọn basin thủ công. Basin này
-//    quyết định tên gọi Hurricane / Typhoon / Cyclone..., hậu tố TD (W/E/L/...).
-// Toạ độ trong file này là [kinh độ (-180..180), vĩ độ].
-// =============================================================================
-
 const BASIN_NAMES = Object.freeze({
     NA: ['North Atlantic', 'Bắc Đại Tây Dương'],
     EP: ['Eastern Pacific', 'Đông Thái Bình Dương'],
@@ -17,8 +8,6 @@ const BASIN_NAMES = Object.freeze({
     SP: ['South Pacific', 'Nam Thái Bình Dương'],
 });
 
-// Ranh giới NA / EP: đi theo đường phân thủy Trung Mỹ (gần đúng, WMO RA IV).
-// Bão ở phía Tây đường này thuộc EP, phía Đông thuộc NA.
 const BASIN_NA_EP_DIVIDE = Object.freeze([
     [-115, 60], [-115, 50], [-107, 40], [-108.5, 33], [-108.5, 30],
     [-105.5, 25], [-104.5, 21], [-104, 19.5], [-99, 19.3], [-96.5, 18],
@@ -27,33 +16,25 @@ const BASIN_NA_EP_DIVIDE = Object.freeze([
     [-79.6, 9.2], [-78, 8.5], [-77.4, 7.5], [-77.5, 4], [-79, 0],
 ]);
 
-// Ranh giới WP | NI (v156): KHÔNG còn là kinh tuyến 100°E thẳng. Từ 16°N trở lên vẫn là 100°E (toàn đất liền),
-// phía dưới đi dọc sống bán đảo Đông Dương / Kra / Malay để cả Vịnh Thái Lan thuộc WP còn biển Andaman thuộc NI.
-// Các đỉnh nằm trên ĐẤT LIỀN nên cả phân loại lẫn đường kẻ đều bám theo đất, không cắt ngang vịnh.
-// Thứ tự: vĩ độ giảm dần (cần cho _basinDivideLon).
 const BASIN_WP_NI_DIVIDE = Object.freeze([
     [100, 40], [100, 16], [99.7, 14], [99.3, 12.5], [98.9, 10.5], [99.1, 9],
     [99.7, 7.5], [100.3, 6], [101.2, 4.5], [102, 3], [103.4, 1.5], [104, 0],
 ]);
 
-// Ranh giới NA | NI (v157): KHÔNG còn là kinh tuyến 40°E thẳng (cắt đôi Biển Đỏ, và nửa Biển Đen phía đông).
-// Đi trên ĐẤT LIỀN: vòng phía tây Biển Đỏ (bờ Ai Cập / Sudan / Eritrea) và phía bắc vịnh Suez / vịnh Aqaba, để cả Biển Đỏ
-// (nối với vịnh Aden) thuộc NI còn Địa Trung Hải + Biển Đen thuộc NA. Thứ tự: vĩ độ giảm dần (cho _basinDivideLon).
 const BASIN_NA_NI_DIVIDE = Object.freeze([
     [43, 70], [43, 36], [40, 31], [32, 30.5], [32, 29], [32.5, 28], [33, 27], [33.8, 25.5],
     [35, 23], [36, 20], [38, 17.5], [39, 15.5], [41, 13], [42, 11], [40, 8], [40, 0],
 ]);
 
-// Các đường kẻ để vẽ (mỗi phần tử là một polyline).
 const BASIN_BOUNDARY_LINES = Object.freeze([
-    [[180, 60], [180, 0]],                 // CP | WP
-    [[-140, 60], [-140, 0]],               // EP | CP (v266)
-    BASIN_WP_NI_DIVIDE,                    // NI | WP (bám đất liền, xem trên)
-    BASIN_NA_NI_DIVIDE.slice(1),           // NA | NI (bám đất liền: cả Biển Đỏ thuộc NI; bỏ đỉnh 70°N, chỉ để phân loại)
-    [[135, 0], [135, -60]],                // SI | SP
-    BASIN_NA_EP_DIVIDE,                    // NA | EP
-    [[10, 0], [180, 0]],                   // xích đạo: Bắc | Nam (Ấn Độ Dương + TBD)
-    [[-180, 0], [-79, 0]],                 // xích đạo: EP | SP
+    [[180, 60], [180, 0]],
+    [[-140, 60], [-140, 0]],
+    BASIN_WP_NI_DIVIDE,
+    BASIN_NA_NI_DIVIDE.slice(1),
+    [[135, 0], [135, -60]],
+    BASIN_NA_EP_DIVIDE,
+    [[10, 0], [180, 0]],
+    [[-180, 0], [-79, 0]],
 ]);
 
 function _basinWrapLon(lon) {
@@ -69,12 +50,6 @@ function _basinPointInPolygon(lon, lat, poly) {
     return inside;
 }
 
-// =============================================================================
-// PAR — Philippine Area of Responsibility (PAGASA). Đa giác chuẩn:
-// 25°N 120°E → 25°N 135°E → 5°N 135°E → 5°N 115°E → 15°N 115°E → 21°N 120°E.
-// Dùng để quyết định khi nào hiện TÊN PAGASA trên icon bão (bão vào PAR thì hiện, ra thì ẩn).
-// Toạ độ [kinh độ, vĩ độ].
-// =============================================================================
 const PAR_POLYGON = Object.freeze([
     [120, 25], [135, 25], [135, 5], [115, 5], [115, 15], [120, 21],
 ]);
@@ -84,13 +59,6 @@ function isGeoInPAR(lat, lon) {
     return _basinPointInPolygon(_basinWrapLon(lon), lat, PAR_POLYGON);
 }
 
-// =============================================================================
-// Vùng Biển Đông theo NCHMF (Trung tâm Dự báo KTTV Quốc gia, Việt Nam) — nơi bão được ĐÁNH SỐ
-// "Bão số N". Đa giác XẤP XỈ (NCHMF không công bố toạ độ chính xác): từ 100°E sang tới bờ Tây Luzon
-// ~120.5°E, từ 3°N lên 25°N (gồm cả eo Đài Loan và đất liền Việt Nam / Nam Trung Quốc).
-// Dùng để quyết định khi nào hiện TÊN NCHMF trên icon bão (bão vào Biển Đông thì hiện, ra thì ẩn).
-// Toạ độ [kinh độ, vĩ độ]. Muốn chỉnh vùng thì sửa đúng mảng này.
-// =============================================================================
 const NCHMF_POLYGON = Object.freeze([
     [100, 3], [112, 3], [117, 7], [119, 11], [120.5, 14], [120.5, 25], [100, 25],
 ]);
@@ -100,10 +68,8 @@ function isGeoInNCHMF(lat, lon) {
     return _basinPointInPolygon(_basinWrapLon(lon), lat, NCHMF_POLYGON);
 }
 
-// --- Công tắc hiển thị (lưu localStorage) ---
 let showBasinBoundaries = localStorage.getItem('showBasinBoundaries') === 'true';
 
-// Vẽ ranh giới + nhãn. Gọi trong hệ toạ độ "world" (đã translate/scale camera).
 function drawBasinBoundaries(ctx, origW, origH, startIdx, endIdx, zoom) {
     if (!showBasinBoundaries || !origW || !origH || !zoom) return;
     const isLight = appState.currentTheme === 'light';
@@ -132,7 +98,6 @@ function drawBasinBoundaries(ctx, origW, origH, startIdx, endIdx, zoom) {
     ctx.restore();
 }
 
-// Checkbox trong Settings.
 (function setupBasinBoundaryToggle() {
     const modal = document.getElementById('settingsModal');
     if (!modal) return;
@@ -161,17 +126,11 @@ function drawBasinBoundaries(ctx, origW, origH, startIdx, endIdx, zoom) {
     body.appendChild(row);
 })();
 
-// --- Lưới kinh/vĩ độ (graticule) ---
 let showGraticule = localStorage.getItem('showGraticule') === 'true';
-const GRATICULE_STEPS = [1, 2, 5, 10, 15, 30, 45];   // bước lưới CHỌN RỜI RẠC theo zoom (như cũ); chỉ phần hiện/ẩn mới có fade
-const GRATICULE_FADE_MS = 280;                        // thời gian fade khi bật/tắt lưới hoặc khi đổi bước lưới
-const _grat = { a: GRATICULE_STEPS.map(() => 0), g: 0, t: null, raf: 0 };   // a: độ mờ từng bậc, g: độ mờ chung (bật/tắt)
+const GRATICULE_STEPS = [1, 2, 5, 10, 15, 30, 45];
+const GRATICULE_FADE_MS = 280;
+const _grat = { a: GRATICULE_STEPS.map(() => 0), g: 0, t: null, raf: 0 };
 
-// Vẽ lưới kinh/vĩ độ + nhãn độ. Gọi trong hệ toạ độ "world" (đã translate/scale camera), giống drawBasinBoundaries.
-// Bước lưới chọn theo zoom (khoảng cách giữa 2 đường >= ~90px màn hình). Khi đổi bước (zoom qua ngưỡng) bậc cũ mờ dần
-// ra, bậc mới mờ dần vào; khi bật/tắt lưới trong Settings thì cả lưới fade vào/ra. Đường nào có ở cả 2 bậc thì giữ nguyên.
-// Thời gian lấy từ performance.now() (khi render video offline nó là đồng hồ ảo nên fade đúng theo khung hình).
-// view = { L, T, R, B } là vùng đang nhìn (toạ độ world) để đặt nhãn sát mép màn hình.
 function drawGraticule(ctx, origW, origH, zoom, view) {
     if (!origW || !origH || !zoom || !view) return;
     const now = performance.now();
@@ -183,7 +142,6 @@ function drawGraticule(ctx, origW, origH, zoom, view) {
     let target = GRATICULE_STEPS.findIndex(d => d * pxPerDeg >= 90);
     if (target < 0) target = GRATICULE_STEPS.length - 1;
     const gTarget = showGraticule ? 1 : 0;
-    // lần đầu hiện (đang ẩn hoàn toàn) -> đặt luôn bậc đúng, chỉ fade phần chung
     if (_grat.g < 0.002 && gTarget === 1) _grat.a = GRATICULE_STEPS.map((_, i) => i === target ? 1 : 0);
     _grat.g += (gTarget - _grat.g) * k;
     let moving = Math.abs(gTarget - _grat.g) > 0.004;
@@ -214,7 +172,6 @@ function drawGraticule(ctx, origW, origH, zoom, view) {
     const lonMin = view.L / origW * 360 - 180, lonMax = view.R / origW * 360 - 180;
     const latMin = Math.max(-90, 90 - yBot / origH * 180), latMax = Math.min(90, 90 - yTop / origH * 180);
 
-    // bậc mịn nhất đang còn hiện; mỗi đường (giá trị độ v) lấy độ mờ = max của các bậc mà v chia hết
     let fine = -1;
     for (let i = 0; i < _grat.a.length; i++) if (_grat.a[i] > 0.002) { fine = i; break; }
     if (fine < 0) return;
@@ -242,7 +199,6 @@ function drawGraticule(ctx, origW, origH, zoom, view) {
     const lonA = Math.floor(lonMin / st0) * st0, lonB = Math.ceil(lonMax / st0) * st0;
     const latA = Math.max(-90, Math.floor(latMin / st0) * st0), latB = Math.min(90, Math.ceil(latMax / st0) * st0);
 
-    // đường (xích đạo, kinh tuyến 0° và đường đổi ngày vẽ đậm hơn)
     const lonAl = [], latAl = [];
     for (let lo = lonA; lo <= lonB; lo += st0) {
         const al = alphaOf(lo) * G; if (al <= 0.002) continue;
@@ -258,7 +214,6 @@ function drawGraticule(ctx, origW, origH, zoom, view) {
         ctx.lineWidth = (la === 0 ? 1.4 : 1) * px;
         const y = toY(la); ctx.beginPath(); ctx.moveTo(view.L, y); ctx.lineTo(view.R, y); ctx.stroke();
     }
-    // nhãn: kinh độ sát mép trên, vĩ độ sát mép trái (viền mờ để đọc được trên cả biển lẫn đất liền)
     ctx.textBaseline = 'top'; ctx.textAlign = 'center';
     for (const [lo, al] of lonAl) {
         const x = toX(lo);
@@ -268,13 +223,12 @@ function drawGraticule(ctx, origW, origH, zoom, view) {
     ctx.textBaseline = 'bottom'; ctx.textAlign = 'left';
     for (const [la, al] of latAl) {
         const y = toY(la);
-        if (y < yTop + 22 * px || y > yBot) continue;      // tránh đè nhãn kinh độ ở mép trên
+        if (y < yTop + 22 * px || y > yBot) continue;
         label(fmtLat(la), xLbl, y - 2 * px, al);
     }
     ctx.restore();
 }
 
-// Checkbox trong Settings.
 (function setupGraticuleToggle() {
     const modal = document.getElementById('settingsModal');
     if (!modal) return;
@@ -303,11 +257,8 @@ function drawGraticule(ctx, origW, origH, zoom, view) {
     body.appendChild(row);
 })();
 
-// --- Viền PAR (Philippine Area of Responsibility) ---
 let showParBoundary = localStorage.getItem('showParBoundary') === 'true';
 
-// Vẽ đường viền PAR (nét liền, khác nét đứt của ranh giới basin), không có nhãn.
-// Gọi trong hệ toạ độ "world" (đã translate/scale camera), giống drawBasinBoundaries.
 function drawParBoundary(ctx, origW, origH, startIdx, endIdx, zoom) {
     if (!showParBoundary || !origW || !origH || !zoom) return;
     const isLight = appState.currentTheme === 'light';
@@ -333,7 +284,6 @@ function drawParBoundary(ctx, origW, origH, startIdx, endIdx, zoom) {
     ctx.restore();
 }
 
-// Checkbox viền PAR trong Settings (ngay dưới checkbox ranh giới basin).
 (function setupParBoundaryToggle() {
     const modal = document.getElementById('settingsModal');
     if (!modal) return;

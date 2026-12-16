@@ -1,15 +1,8 @@
-// Bộ lọc import hàng loạt dùng chung cho mọi trình import (IBTrACS, NaTyphoon, JMA, JTWC).
-//  - Năm chẵn / lẻ.
-//  - Giới hạn năm đầu – năm cuối: LUÔN gồm cả 2 năm biên; năm biên chỉ bị bỏ nếu vi phạm chẵn/lẻ.
-//  - Gió đỉnh (kt, 1 phút) / áp suất thấp nhất (hPa) / phân loại đỉnh theo từng basin (STY/TY/..., C1..C5, ...).
-// Phần logic thuần (không DOM) nằm ở window.TcmBulkFilter.{create, yearOk, statsOk, matches, ...} để test được.
-// Phần giao diện: TcmBulkFilter.mount(host, opts) -> controller.
 (function (root) {
     'use strict';
 
-    // Phân loại theo gió đỉnh 1 phút (kt). Khớp với nodeEditorStormTypeLabel() trong editor.js.
     const SCHEMES = {
-        WP: [['TD', 0, 'TD'], ['TS', 34, 'TS'], ['TY', 64, 'TY'], ['STY', 130, 'STY']], // TS + STS gộp làm TS (34–63 kt); TY/STY chỉ có ở WP
+        WP: [['TD', 0, 'TD'], ['TS', 34, 'TS'], ['TY', 64, 'TY'], ['STY', 130, 'STY']],
         NA: [['TD', 0, 'TD'], ['TS', 34, 'TS'], ['C1', 64, 'C1'], ['C2', 83, 'C2'], ['C3', 96, 'C3'], ['C4', 113, 'C4'], ['C5', 137, 'C5']],
         NI: [['D', 0, 'D/DD'], ['CS', 34, 'CS'], ['SCS', 48, 'SCS'], ['VSCS', 64, 'VSCS'], ['ESCS', 90, 'ESCS'], ['SuCS', 120, 'SuCS']],
         SI: [['TD', 0, 'TD'], ['MTS', 34, 'MTS'], ['STS', 48, 'STS'], ['TC', 64, 'TC'], ['ITC', 90, 'ITC'], ['VITC', 116, 'VITC']],
@@ -23,7 +16,6 @@
         NI: ['North Indian', 'Bắc Ấn Độ Dương'], SI: ['South Indian', 'Nam Ấn Độ Dương'], SP: ['South Pacific', 'Nam Thái Bình Dương']
     };
 
-    // Mã basin bất kỳ (IBTrACS / ATCF) -> khóa hệ phân loại. SH (ATCF) cần kinh độ để tách SI/SP.
     function schemeKey(basin, lonE) {
         const b = String(basin || '').toUpperCase();
         if (b === 'AL') return 'NA';
@@ -40,16 +32,13 @@
         return id;
     }
 
-    // Khoảng gió [min, max] (kt) của 1 phân loại; max = Infinity cho bậc cao nhất.
     function classRange(scheme, id) {
         const list = SCHEMES[scheme] || [];
         const i = list.findIndex(c => c[0] === id);
         if (i < 0) return null;
         return [list[i][1], i + 1 < list.length ? list[i + 1][1] - 1 : Infinity];
     }
-    // Điền gió min/max theo các phân loại đang tick (rỗng thì nếu gió là do tự điền sẽ xoá). Chỉnh gió bằng tay -> windAuto=false.
     function syncWindFromCats(f) {
-        // Bỏ tick hết: trả lại gió người dùng đã nhập tay trước khi tự điền (nếu có).
         if (!f.cats.size) { if (f.windAuto) { const m = f.manualWind || [null, null]; f.wMin = m[0]; f.wMax = m[1]; f.windAuto = false; f.manualWind = null; } return; }
         if (!f.windAuto) f.manualWind = [f.wMin, f.wMax];
         let lo = Infinity, hi = -Infinity;
@@ -57,7 +46,6 @@
         if (!Number.isFinite(lo)) return;
         f.wMin = lo > 0 ? lo : null; f.wMax = Number.isFinite(hi) ? hi : null; f.windAuto = true;
     }
-    // Đổi basin: đổi các phân loại đã tick sang phân loại tương ứng (trùm khoảng gió) của basin mới, rồi điền lại gió.
     function remapCats(f, from, to) {
         const old = [...f.cats]; f.cats.clear();
         if (!old.length || !from || !to || !SCHEMES[to]) return;
@@ -65,7 +53,7 @@
         for (const id of old) { const r = classRange(from, id); if (r) { lo = Math.min(lo, r[0]); hi = Math.max(hi, r[1]); } }
         if (!Number.isFinite(lo)) return;
         for (const [id] of SCHEMES[to]) { const r = classRange(to, id); if (r && r[1] >= lo && r[0] <= hi) f.cats.add(id); }
-        f.scheme = to; // syncWindFromCats đọc khoảng gió theo basin mới
+        f.scheme = to;
         syncWindFromCats(f);
     }
 
@@ -82,7 +70,6 @@
         if (f.parity === 'odd' && y % 2 === 0) return false;
         return true;
     }
-    // Các năm cần tải (IBTrACS / NaTyphoon): từ yFrom tới yTo, bỏ năm vi phạm chẵn/lẻ (kể cả năm biên).
     function yearList(f, minY, maxY, cap) {
         const lo = Math.max(f.yFrom != null ? f.yFrom : NaN, minY), hi = Math.min(f.yTo != null ? f.yTo : NaN, maxY);
         const out = [];
@@ -91,7 +78,6 @@
         return out;
     }
     function hasStatFilter(f) { return f.wMin != null || f.wMax != null || f.pMin != null || f.pMax != null || f.cats.size > 0; }
-    // st = { maxWind (kt), minPres (hPa), scheme }
     function statsOk(st, f) {
         if (f.wMin != null || f.wMax != null) {
             const w = Number(st.maxWind);
@@ -111,14 +97,12 @@
         }
         return true;
     }
-    // st = { year, maxWind, minPres, scheme }
     function matches(st, f) {
         if (!f || !f.on) return true;
         if (f.scheme && st.scheme && st.scheme !== f.scheme) return false;
         return yearOk(st.year, f) && statsOk(st, f);
     }
 
-    // ---------------- giao diện ----------------
     const TEXT = {
         vi: {
             toggle: 'Import hàng loạt (nhiều năm + bộ lọc)',
@@ -146,7 +130,6 @@
         document.head.appendChild(s);
     }
 
-    // opts: { lang: () => 'vi'|'en', onChange: f => void, onToggle: on => void, minYear, maxYear, loadHint: bool }
     function mount(host, opts) {
         injectStyle();
         const f = create();
@@ -175,12 +158,12 @@ ${schemes.length > 1 ? `<div class="bf-row"><label>${esc(x.basin)}</label><selec
         function read(el) {
             const k = el.dataset.bf;
             if (k === 'on') { f.on = el.checked; render(); opts.onToggle && opts.onToggle(f.on); opts.onChange && opts.onChange(f); return; }
-            if (k === 'skipBad') { f.skipBad = el.checked; return; } // chỉ là cờ lúc import: không cần vẽ lại / lọc lại danh sách
+            if (k === 'skipBad') { f.skipBad = el.checked; return; }
             if (k === 'parity') f.parity = el.value;
             else if (k === 'scheme') { const prev = f.scheme; f.scheme = el.value; remapCats(f, prev, f.scheme); render(); }
             else {
                 f[k] = numOrNull(el.value);
-                if ((k === 'wMin' || k === 'wMax') && (f.cats.size || f.windAuto)) { // chỉnh gió bằng tay -> về Tùy chỉnh (bỏ tick phân loại)
+                if ((k === 'wMin' || k === 'wMax') && (f.cats.size || f.windAuto)) {
                     f.cats.clear(); f.windAuto = false;
                     host.querySelectorAll('[data-cls]').forEach(c => { c.checked = false; });
                 }
@@ -195,7 +178,7 @@ ${schemes.length > 1 ? `<div class="bf-row"><label>${esc(x.basin)}</label><selec
             });
             host.querySelectorAll('[data-cls]').forEach(el => el.addEventListener('change', () => {
                 if (el.checked) f.cats.add(el.dataset.cls); else f.cats.delete(el.dataset.cls);
-                syncWindFromCats(f); render(); // tick phân loại -> tự điền gió min/max
+                syncWindFromCats(f); render();
                 opts.onChange && opts.onChange(f);
             }));
         }
@@ -204,7 +187,7 @@ ${schemes.length > 1 ? `<div class="bf-row"><label>${esc(x.basin)}</label><selec
             const same = next.length === schemes.length && next.every((v, i) => v === schemes[i]);
             schemes = next;
             if (schemes.length === 1) { if (f.scheme !== schemes[0]) remapCats(f, f.scheme, schemes[0]); f.scheme = schemes[0]; }
-            else if (f.scheme && (!same || !schemes.includes(f.scheme))) { remapCats(f, f.scheme, ''); f.scheme = ''; } // đổi tập basin (vd nạp file khác) -> về "Tất cả basin"
+            else if (f.scheme && (!same || !schemes.includes(f.scheme))) { remapCats(f, f.scheme, ''); f.scheme = ''; }
             if (!same || schemes.length === 1) render();
         }
         render();

@@ -1,4 +1,3 @@
-// 1. Khi người dùng đổi ngày/giờ trong Modal Log -> Lưu vào track hiện tại
 function getDefaultTrackStartTime() {
     const now = new Date();
     now.setSeconds(0, 0);
@@ -29,13 +28,75 @@ function parseTrackDateTimeDisplay(value) {
     return `${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}`;
 }
 
-// Build LOD pyramid bằng createImageBitmap thay vì ctx.drawImage trực tiếp từ <img>.
-// createImageBitmap tự giải mã + resize ẢNH TRÊN LUỒNG RIÊNG (off-main-thread),
-// nên không còn bị khựng khi:
-//   1) build xong pyramid ngay sau khi tải map (trước đây drawImage phải decode
-//      full-res đồng bộ trên main thread ngay lúc đó)
-//   2) lần đầu zoom lên đủ để vẽ bgImage full-res (trước đây trình duyệt hoãn
-//      decode <img> tới tận lần drawImage() thật sự đầu tiên ở độ phân giải đó)
+const MAP_LEVELS = ['max', 'high', 'medium', 'low', 'verylow'];
+const MAP_NAMES = { max: 'Max', high: 'High', medium: 'Medium', low: 'Low', verylow: 'Very Low' };
+const MAP_MODE_KEY = 'tcMapMode';
+const MAP_PROBE_KEY = 'tcMapProbe';
+
+function mapStore(key, value) {
+    try {
+        if (value === undefined) return localStorage.getItem(key);
+        if (value === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, value);
+    } catch (e) {}
+    return null;
+}
+
+function lowerMapLevel(level) {
+    return MAP_LEVELS[Math.min(MAP_LEVELS.length - 1, MAP_LEVELS.indexOf(level) + 1)];
+}
+
+async function decodeMapImage(url) {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return img;
+}
+
+async function readJpegSize(url) {
+    try {
+        const res = await fetch(url, { headers: { Range: 'bytes=0-262143' } });
+        if (!res.ok) return null;
+        const d = new DataView(await res.arrayBuffer());
+        let p = 2;
+        while (p + 9 < d.byteLength && d.getUint8(p) === 0xFF) {
+            const m = d.getUint8(p + 1);
+            if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) {
+                return { width: d.getUint16(p + 7), height: d.getUint16(p + 5) };
+            }
+            p += 2 + d.getUint16(p + 2);
+        }
+    } catch (e) {}
+    return null;
+}
+
+async function buildMapLevels(bitmap, fullWidth) {
+    for (const [canvasEl, scale, quality] of [[midResCanvas, 0.50, 'medium'], [lowResCanvas, 0.25, 'low']]) {
+        const target = fullWidth * scale;
+        if (bitmap.width > target * 1.2) await buildLODCanvas(bitmap, canvasEl, target / bitmap.width, quality);
+        else canvasEl.width = canvasEl.height = 0;
+    }
+}
+
+function mapFileUrl(url, level) {
+    return level === 'max' ? url : url.replace('.jpg', `-${level}.jpg`);
+}
+
+async function loadMapLevel(url, level) {
+    const img = await decodeMapImage(mapFileUrl(url, level));
+    let size = level === 'max' ? null : await readJpegSize(url);
+    if (!size && level !== 'max') {
+        const full = await decodeMapImage(url);
+        size = { width: full.naturalWidth, height: full.naturalHeight };
+        full.src = '';
+    }
+    const bitmap = await createImageBitmap(img);
+    if (!size) size = { width: bitmap.width, height: bitmap.height };
+    img.src = '';
+    await buildMapLevels(bitmap, size.width);
+    return { size, bitmap };
+}
+
 async function buildLODCanvas(sourceBitmap, targetCanvas, scale, quality) {
     const w = Math.floor(sourceBitmap.width * scale);
     const h = Math.floor(sourceBitmap.height * scale);
@@ -51,46 +112,166 @@ async function buildLODCanvas(sourceBitmap, targetCanvas, scale, quality) {
     resized.close();
 }
 
-async function prepareLODPyramid() {
-    if (!bgImage.width || !bgImage.height) return;
-    await Promise.all([
-        buildLODCanvas(bgImage, midResCanvas, 0.50, 'medium'),
-                      buildLODCanvas(bgImage, lowResCanvas, 0.25, 'low')
-    ]);
+let probeLevel = null;
+
+function armMapProbe(level) {
+    probeLevel = level;
+    if (!document.hidden) mapStore(MAP_PROBE_KEY, level);
 }
 
-async function loadBackgroundMap(blobOrUrl) {
-    isBgLoaded = false;
-    try {
-        let bitmapSource;
-        if (blobOrUrl instanceof Blob) {
-            // File upload: đã là Blob, đưa thẳng vào createImageBitmap.
-            bitmapSource = blobOrUrl;
-        } else {
-            // Load qua <img> (KHÔNG dùng fetch) để vẫn hoạt động khi mở file
-            // trực tiếp qua file:// - fetch() bị trình duyệt chặn (CORS) với
-            // scheme file:, đó là lý do màn hình đen sau khi đổi sang fetch.
-            const img = new Image();
-            img.src = blobOrUrl;
-            await img.decode();
-            bitmapSource = img;
-        }
+function disarmMapProbe() {
+    probeLevel = null;
+    mapStore(MAP_PROBE_KEY, null);
+}
 
-        // Giải mã full-res off-main-thread. Kết quả ImageBitmap dùng được trực tiếp
-        // với ctx.drawImage(...) y hệt <img>, và có .width/.height như cũ.
-        bgImage = await createImageBitmap(bitmapSource);
-        await prepareLODPyramid();
-    } catch (err) {
-        console.error('Không tải được ảnh nền map:', err);
-        return;
+window.addEventListener('pagehide', () => mapStore(MAP_PROBE_KEY, null));
+window.addEventListener('pageshow', () => { if (probeLevel) armMapProbe(probeLevel); });
+document.addEventListener('visibilitychange', () => mapStore(MAP_PROBE_KEY, document.hidden ? null : probeLevel));
+
+let activeMapLevel = 'max';
+
+async function loadBackgroundMap(url, level, keepCamera = false) {
+    isBgLoaded = false;
+    if (bgBitmap) bgBitmap.close();
+    bgBitmap = null;
+    midResCanvas.width = midResCanvas.height = 0;
+    lowResCanvas.width = lowResCanvas.height = 0;
+
+    let loaded = null;
+    while (!loaded) {
+        armMapProbe(level);
+        try {
+            loaded = await loadMapLevel(url, level);
+        } catch (err) {
+            disarmMapProbe();
+            if (level === lowerMapLevel(level)) {
+                console.error('Không tải được ảnh nền map:', err);
+                return;
+            }
+            level = lowerMapLevel(level);
+        }
     }
 
+    activeMapLevel = level;
+    const select = document.getElementById('mapQualitySelect');
+    if (select) select.value = level;
+    bgImage = loaded.size;
+    bgBitmap = loaded.bitmap;
     isBgLoaded = true;
-    resetCamera();
+    if (!keepCamera) resetCamera();
     requestRedraw();
 }
 
-loadBackgroundMap('src/map.jpg');
+(function addMapQualitySetting() {
+    const section = document.getElementById('settingsSectionMap');
+    if (!section) return;
+    const row = document.createElement('div');
+    row.className = 'setting-group';
+    const label = document.createElement('label');
+    const select = document.createElement('select');
+    select.id = 'mapQualitySelect';
+    for (const level of MAP_LEVELS) select.add(new Option('', level));
+    const relabel = () => {
+        const vi = appState.currentLang === 'vi';
+        label.textContent = vi ? 'Độ nét bản đồ' : 'Map quality';
+        for (const option of select.options) {
+            option.textContent = MAP_NAMES[option.value];
+        }
+    };
+    relabel();
+    document.addEventListener('change', () => setTimeout(relabel));
+    document.addEventListener('click', () => setTimeout(relabel));
+    let queue = Promise.resolve();
+    select.addEventListener('change', () => {
+        const level = select.value;
+        mapStore(MAP_MODE_KEY, level);
+        queue = queue.then(() => loadBackgroundMap('src/map.jpg', level, true));
+    });
+    row.append(label, select);
+    section.appendChild(row);
+})();
+
+async function availableMapLevels() {
+    const found = await Promise.all(MAP_LEVELS.slice(1).map(async level => {
+        try {
+            const res = await fetch(mapFileUrl('src/map.jpg', level), { method: 'HEAD' });
+            return res.ok ? level : null;
+        } catch (e) {
+            return null;
+        }
+    }));
+    return ['max', ...found.filter(Boolean)];
+}
+
+function confirmMapLevel(overlay, level) {
+    const panel = document.createElement('div');
+    panel.style.cssText = 'position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.75);display:flex;align-items:center;justify-content:center;padding:20px';
+    const box = document.createElement('div');
+    box.style.cssText = 'width:100%;max-width:340px;background:#1e293b;color:#fff;border:2px solid #f59e0b;border-radius:12px;padding:20px;text-align:center';
+    const title = document.createElement('h3');
+    title.textContent = '⚠ Warning';
+    const text = document.createElement('p');
+    text.textContent = `You selected ${MAP_NAMES[level]}. Higher map quality uses much more memory and may crash the app on some devices. If it crashes, reload and choose a lower level.`;
+    const addButton = (label, color, onClick) => {
+        const button = document.createElement('button');
+        button.textContent = label;
+        button.style.cssText = `width:100%;margin-top:10px;padding:12px;border:0;border-radius:8px;background:${color};color:#fff;font-size:16px`;
+        button.addEventListener('click', onClick);
+        box.appendChild(button);
+    };
+    box.append(title, text);
+    addButton('Continue', '#0284c7', () => {
+        panel.remove();
+        overlay.remove();
+        mapStore(MAP_MODE_KEY, level);
+        loadBackgroundMap('src/map.jpg', level);
+    });
+    addButton('Go back', '#475569', () => panel.remove());
+    panel.appendChild(box);
+    document.body.appendChild(panel);
+}
+
+async function startMap() {
+    let forced = new URLSearchParams(location.search).get('map');
+    if (forced === 'lite') forced = 'low';
+    if (forced === 'full') forced = 'max';
+    if (MAP_LEVELS.includes(forced)) {
+        mapStore(MAP_MODE_KEY, forced);
+        return loadBackgroundMap('src/map.jpg', forced);
+    }
+
+    const crashed = mapStore(MAP_PROBE_KEY);
+    mapStore(MAP_PROBE_KEY, null);
+    const saved = mapStore(MAP_MODE_KEY);
+    let suggested = MAP_LEVELS.includes(saved) ? saved : (navigator.deviceMemory <= 2 ? 'verylow' : 'medium');
+    if (MAP_LEVELS.includes(crashed)) suggested = lowerMapLevel(crashed);
+
+    const vi = appState.currentLang === 'vi';
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:100000;background:#0b1220;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;overflow:auto';
+    const title = document.createElement('h3');
+    title.textContent = vi ? 'Chọn độ nét bản đồ' : 'Choose map quality';
+    const note = document.createElement('p');
+    note.style.cssText = 'margin:0;opacity:.75;text-align:center;max-width:320px';
+    note.textContent = vi ? 'Máy yếu nên chọn mức thấp. Bị sập thì chọn thấp hơn.' : 'Pick a low level on older devices. If the page crashes, go lower.';
+    overlay.append(title, note);
+
+    const levels = await availableMapLevels();
+    if (!levels.includes(suggested)) suggested = levels[levels.length - 1];
+    for (const level of levels) {
+        const button = document.createElement('button');
+        let tag = '';
+        if (level === crashed) tag = vi ? ' · lần trước bị sập' : ' · crashed last time';
+        else if (level === suggested) tag = vi ? ' · gợi ý' : ' · suggested';
+        button.textContent = MAP_NAMES[level] + tag;
+        button.style.cssText = `width:100%;max-width:320px;padding:14px;border-radius:8px;border:2px solid ${level === suggested ? '#38bdf8' : '#334155'};background:#1e293b;color:#fff;font-size:16px`;
+        button.addEventListener('click', () => confirmMapLevel(overlay, level));
+        overlay.appendChild(button);
+    }
+    document.body.appendChild(overlay);
+}
+
+startMap();
 
 document.getElementById('themeSelect').addEventListener('change', function(e) {
     appState.currentTheme = e.target.value;
@@ -117,38 +298,30 @@ document.getElementById('showNodesSelect').addEventListener('change', function(e
 document.getElementById('bgInputModal').addEventListener('change', function(e) {
     const file = e.target.files[0];
     if (file) {
-        // File tự nó đã là Blob -> createImageBitmap decode trực tiếp, off-main-thread,
-        // không cần đi qua FileReader/base64 (dataURL) như trước, vừa nhanh vừa đỡ tốn RAM.
-        window.__tcmCustomBgBlob = file; // để cửa sổ render ngầm dùng đúng map người dùng đã nạp
+        window.__tcmCustomBgBlob = file;
         loadBackgroundMap(file);
     }
 });
 
-// Set 'neo': L (LOW) đổi sang TRẮNG (icon + polyline; nét liền xử lý ở track-render.js). Set khác: cyan như cũ.
 function applyIconSetEffects() {
     if (INTENSITY_CONFIG && INTENSITY_CONFIG.LOW) INTENSITY_CONFIG.LOW.color = (appState.iconSet === 'neo') ? '#b9dcff' : '#00f2ff';
 }
 applyIconSetEffects();
 
-// ===== Extra Names (tên phụ tuỳ biến): Settings > Extra Names =====
-// Mỗi trường: nhãn (hiện ở Storm Log), tiền tố, cỡ chữ %, màu, vị trí trên/dưới tên chính, cường độ tối thiểu. Render: drawExtraNameLines (canvas-core.js).
 function _xnEsc(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
 function saveExtraNameFields() {
     try { localStorage.setItem('extraNameFields', JSON.stringify(appState.extraNameFields)); } catch (e) {}
 }
 
-// Storm Log: 1 ô nhập cho mỗi trường tên phụ đang bật (giá trị lưu ở trk.stormMeta.extraNames[id]).
 function extraNameRowsHtml(trk, idx) {
     return (appState.extraNameFields || []).filter(f => f.on !== false).map(f =>
         `<div class="log-td-number-row log-pagasa-row"><label>${_xnEsc(f.label || mergeL('Tên phụ', 'Extra name'))} <input type="text" class="log-input-extra" data-idx="${idx}" data-xid="${_xnEsc(f.id)}" value="${_xnEsc(trk.stormMeta?.extraNames?.[f.id] || '')}" placeholder="—" maxlength="32" autocomplete="off"></label></div>`
     ).join('');
 }
 
-// Wikipedia style: track line luôn nét liền trắng, không pha màu.
 appState.trackLineStyle = 'solid';
 appState.trackColorLerp = false;
 
-// Độ dày polyline (hệ số nhân, 1.0x = gốc). Ô xem trước là đoạn thẳng dày đúng bằng độ dày trên màn hình.
 (function setupPolyWidthControl() {
     const el = document.getElementById('polyWidthControl');
     if (!el) return;
@@ -167,10 +340,9 @@ appState.trackColorLerp = false;
         show();
         requestRedraw();
     });
-    el.addEventListener('dblclick', function() { el.value = 1.5; el.dispatchEvent(new Event('input')); });   // nhấp đúp = về mặc định 1.50x
+    el.addEventListener('dblclick', function() { el.value = 1.5; el.dispatchEvent(new Event('input')); });
 })();
 
-// Độ to node (hệ số nhân, 3.5x = mặc định).
 (function setupNodeScaleControl() {
     const el = document.getElementById('nodeScaleControl');
     if (!el) return;
@@ -192,8 +364,6 @@ appState.trackColorLerp = false;
     el.addEventListener('dblclick', function() { el.value = 3.5; el.dispatchEvent(new Event('input')); });
 })();
 
-// Settings: thanh tab bên trái (mỗi tab 1 trang) + các nhóm nhỏ thu gọn được. Nhớ tab đang xem và nhóm đang mở.
-// Mặc định: mở nhóm ĐẦU TIÊN của mỗi trang. Tiêu đề tab / nhóm lấy từ data-vi / data-en theo ngôn ngữ hiện tại.
 (function setupSettingsMenus() {
     const tabsEl = document.getElementById('settingsTabs');
     const pages = Array.from(document.querySelectorAll('#settingsModal .settings-page'));
@@ -232,8 +402,6 @@ appState.trackColorLerp = false;
         if (host) host.scrollTop = 0;
     }
     secs.forEach(wireSection);
-    // Trang thêm động: addPage gắn trang + tab + các nhóm thu gọn; removePage gỡ lại.
-    // Nhóm đầu của trang mới mở sẵn nếu chưa có nhóm nào của trang này từng được nhớ trạng thái.
     window.SettingsMenu = {
         addPage(pg) {
             if (!pg || pages.includes(pg)) return;
@@ -311,7 +479,6 @@ document.getElementById('coneInactiveControl').addEventListener('input', functio
 });
 const coneWidthControlEl = document.getElementById('coneWidthControl');
 if (coneWidthControlEl) {
-    // Khởi tạo slider theo giá trị đã lưu (nếu có) khi mở app.
     coneWidthControlEl.value = appState.coneWidthMultiplier;
     document.getElementById('valConeWidth').textContent = appState.coneWidthMultiplier.toFixed(1) + 'x';
     const previewConeWidthEl = document.getElementById('previewConeWidth');
@@ -327,7 +494,6 @@ if (coneWidthControlEl) {
     });
 }
 
-// Chế độ mở nón "theo Node" — bật/tắt + độ rộng riêng, độc lập với coneWidthControl ở trên.
 [['coneOutlineToggle', 'coneOutlineEnabled']].forEach(function(pair) {
     const el = document.getElementById(pair[0]);
     if (!el) return;
@@ -350,12 +516,6 @@ if (coneNodeWidthToggleEl) {
 const coneNodeWidthControlEl = document.getElementById('coneNodeWidthControl');
 if (coneNodeWidthControlEl) {
     coneNodeWidthControlEl.value = appState.coneNodeWidthGrowth;
-    // FIX "số hiển thị lệch 50 lần so với thực tế": createConePath (bên dưới, chỗ
-    // dùng coneNodeWidthGrowth) nhân giá trị slider với TRACK_SPLINE_SAMPLES_PER_SEGMENT
-    // (=50) để mỗi node thật thực sự phình thêm ĐÚNG NHIÊU px đó — nhưng nhãn UI trước
-    // đây chỉ in thẳng giá trị thô của slider, nên VD kéo lên "1.5" thì hiển thị
-    // "1.5px/node" trong khi mỗi node thật thực tế phình thêm 75px. Nhân thêm hệ số
-    // này vào nhãn hiển thị để số hiện ra khớp đúng độ phình thật sự trên canvas.
     const valConeNodeWidthEl = document.getElementById('valConeNodeWidth');
     if (valConeNodeWidthEl) valConeNodeWidthEl.textContent = (appState.coneNodeWidthGrowth * TRACK_SPLINE_SAMPLES_PER_SEGMENT).toFixed(1) + 'px/node';
 
@@ -384,10 +544,9 @@ window.addEventListener('resize', resizeCanvas);
 async function exportTracksToTxt() {
     updateStormNamesAndNumbers();
 
-    // Gán startTime cho các track chưa có thời gian bắt đầu
     const updatedTracksList = appState.tracksList.map(track => ({
         ...track,
-        startTime: track.startTime || new Date().toISOString() // Dùng thời gian hiện tại nếu chưa có
+        startTime: track.startTime || new Date().toISOString()
     }));
 
     const dataStr = JSON.stringify(updatedTracksList, null, 2);
@@ -501,8 +660,6 @@ function validateMtsaveData(data) {
     return { valid: true, message: '' };
 }
 
-// Nút Load: chọn file -> tự nhận diện định dạng (best-track-sources.js: window.TcmLoadFiles).
-// .mtsave đi luồng cũ (importMtsaveText); JMA / JTWC-ATCF / HURDAT2 / Wikipedia / .zip được nhận diện và import.
 function importTracksFromTxt(event) {
     const files = Array.from(event.target.files || []);
     event.target.value = '';
@@ -514,7 +671,6 @@ function importTracksFromTxt(event) {
         });
         return;
     }
-    // Dự phòng khi module nhận diện không nạp được: chỉ MTSAVE như trước.
     const reader = new FileReader();
     reader.onload = e => importMtsaveText(String(e.target.result || ''));
     reader.readAsText(files[0]);
@@ -533,7 +689,6 @@ async function importMtsaveText(text) {
             plan.apply();
             const kept = appState.tracksList;
 
-            // Đảm bảo mọi track đều có startTime (nếu mở file cũ thì gán thời gian hiện tại)
             appState.tracksList = importedData.map(track => {
                 const trk = {
                     ...track,
@@ -581,14 +736,12 @@ function normalizeStormName(name) {
     return cleaned.toLocaleUpperCase('vi-VN');
 }
 
-// Tên NCHMF: nhập đầy đủ như người dùng gõ (viết hoa như tên bão), không tự thêm "BÃO SỐ".
 function normalizeNchmfName(name) {
     return normalizeStormName(name);
 }
 
 function updateStormNamesAndNumbers() {
     let lowCounter = 1;
-    // Đánh số theo thứ tự cơn nào lên TD / hình thành trước (không theo thứ tự import).
     const _numOrder = (appState.tracksList || [])
         .map((trk, i) => ({ trk, i, k: getTrackTdReachMs(trk) }))
         .sort((a, b) => (a.k === b.k ? a.i - b.i : (a.k < b.k ? -1 : 1)))
@@ -607,8 +760,6 @@ function updateStormNamesAndNumbers() {
         }
     });
 }
-
-// ---------------- STORM NAME BANK ----------------
 
 function normalizeNameBankEntries(names) {
     const out = [];
@@ -855,8 +1006,6 @@ function updateNameBankLanguage() {
     renderNameBank();
 }
 
-// ---- Tự gán tên PAGASA theo thứ tự bão đi vào PAR ----
-// Gán cho MỌI cơn từng đi vào PAR (không chờ lên bão), theo thời điểm vào PAR đầu tiên.
 function parsePagasaNameList(text) {
     const seen = new Set(), out = [];
     String(text || '').split(/[\r\n,;]+/).forEach(raw => {
@@ -869,7 +1018,6 @@ function parsePagasaNameList(text) {
     return out;
 }
 
-// Mốc thời gian (ms) cơn bão vào PAR lần đầu; null nếu chưa từng vào.
 function getTrackFirstParEntryMs(track) {
     if (typeof isGeoInPAR !== 'function' || typeof worldToGeo !== 'function') return null;
     const pts = [...(track?.pastPoints || []), ...(track?.futurePoints || [])];
@@ -896,7 +1044,6 @@ function assignPagasaNames(names, overwrite) {
     cands.sort((a, b) => a.t - b.t || a.idx - b.idx);
     const hasName = (c) => !!String(c.trk.stormMeta?.pagasaName || '').trim();
     const kept = new Set(overwrite ? [] : cands.filter(hasName));
-    // Tên đã nhập tay thì không cấp lại cho cơn khác
     const usedNames = new Set([...kept].map(c => String(c.trk.stormMeta.pagasaName).trim().toLowerCase()));
     const queue = names.filter(n => !usedNames.has(n.toLowerCase()));
     let assigned = 0, unassigned = 0;
@@ -960,9 +1107,6 @@ function updatePagasaAssignLanguage() {
     if (input) input.placeholder = t.pagasaAssignPlaceholder;
 }
 
-// ---- Tự gán "Bão số N" (NCHMF) theo thứ tự bão vào Biển Đông ----
-// NCHMF chỉ đánh số cơn đã đạt cấp bão (TS trở lên, >= 34 kt) khi đang ở Biển Đông (NCHMF_POLYGON, basins.js);
-// ATNĐ chưa mạnh lên thành bão thì không được số. Thứ tự theo thời điểm đạt TS lần đầu trong vùng.
 const NCHMF_STORM_CATS = new Set(['TS', 'SS', 'CAT1', 'CAT2', 'CAT3', 'CAT4', 'CAT5']);
 function getTrackFirstNchmfStormMs(track) {
     if (typeof isGeoInNCHMF !== 'function' || typeof worldToGeo !== 'function') return null;
@@ -1049,8 +1193,6 @@ function editorBasinOptions(selected) {
 }
 
 function renderLogList() {
-    // Render must not mutate the application state. Empty/new tracks stay visible
-    // until the user explicitly deletes them.
     if (appState.activeTrackIndex >= appState.tracksList.length) appState.activeTrackIndex = appState.tracksList.length - 1;
 
     updateStormNamesAndNumbers();
@@ -1063,13 +1205,8 @@ function renderLogList() {
         return;
     }
 
-    // Log hiển thị theo thời điểm hình thành (cơn nào hình thành trước thì lên trước),
-    // nhưng idx vẫn là chỉ số THẬT trong tracksList để các nút/ô nhập hoạt động đúng.
     sortTracksByFormation(appState.tracksList).forEach((trk) => {
         const idx = appState.tracksList.indexOf(trk);
-        // IBTrACS tracks already contain the real timestamp on their nodes.
-        // Recover the first observation here as a safety net before ever using
-        // the current time fallback. This keeps imported historical dates visible.
         if (!trk.startTime || Number.isNaN(new Date(trk.startTime).getTime())) {
             const importedFirstPoint = [...(trk.pastPoints || []), ...(trk.futurePoints || [])][0];
             const importedMs = Number.isFinite(importedFirstPoint?.timeMs)
@@ -1094,7 +1231,6 @@ function renderLogList() {
         item.className = 'log-item' + (idx === appState.activeTrackIndex ? ' active' : '');
         if (idx === mergePickIdx) item.style.outline = '2px dashed #f5b942';
 
-        // Hiển thị ngày theo định dạng cố định DD/MM/YYYY HH:mm, không phụ thuộc locale của trình duyệt.
         item.innerHTML = `
         <div class="log-info">
         <input type="text" class="log-input-name" data-idx="${idx}" value="${String((typeof getStormNamesJoined==='function' && getStormNamesJoined(trk)) || trk.name || '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')}" placeholder="${t.logInputPlaceholder}" readonly tabindex="-1" title="Display only — edit names in Nodes" style="cursor:default;">
@@ -1144,7 +1280,6 @@ ${extraNameRowsHtml(trk, idx)}
         });
     });
 
-    // Tên PAGASA (tên địa phương Philippines) của từng Track.
     container.querySelectorAll('.log-input-pagasa').forEach(input => {
         input.addEventListener('input', () => {
             const idx = parseInt(input.getAttribute('data-idx'));
@@ -1163,7 +1298,6 @@ ${extraNameRowsHtml(trk, idx)}
         });
     });
 
-    // Tên phụ tuỳ biến (Settings > Extra Names): lưu theo id trường trong stormMeta.extraNames.
     container.querySelectorAll('.log-input-extra').forEach(input => {
         input.addEventListener('input', () => {
             const trk = appState.tracksList[parseInt(input.getAttribute('data-idx'))];
@@ -1178,7 +1312,6 @@ ${extraNameRowsHtml(trk, idx)}
         input.addEventListener('change', () => saveState());
     });
 
-    // Tên NCHMF: chỉ hiện trên bản đồ khi bão đang nằm trong vùng Biển Đông (isGeoInNCHMF, basins.js).
     container.querySelectorAll('.log-input-nchmf').forEach(input => {
         input.addEventListener('input', () => {
             const idx = parseInt(input.getAttribute('data-idx'));
@@ -1197,8 +1330,6 @@ ${extraNameRowsHtml(trk, idx)}
         });
     });
 
-    // Số hiệu ATNĐ: nhập SỐ -> số nguyên dương (hậu tố basin W/E/L/... tự ghép khi hiển thị);
-    // nhập CHỮ -> giữ nguyên chữ và KHÔNG ghép hậu tố.
     container.querySelectorAll('.log-input-td-number').forEach(input => {
         const parse = (final) => {
             const raw = String(input.value || '').trim();
@@ -1221,8 +1352,6 @@ ${extraNameRowsHtml(trk, idx)}
         input.addEventListener('change', () => { if (store(true)) saveState(); });
     });
 
-    // Lắng nghe sự kiện đổi Thời Gian Xuất Phát từng bão.
-    // Dùng DD/MM/YYYY HH:mm cố định để tránh trình duyệt tự đổi sang MM/DD/YYYY.
     container.querySelectorAll('.log-input-time').forEach(input => {
         const commit = () => {
             const idx = parseInt(input.getAttribute('data-idx'));
@@ -1245,7 +1374,6 @@ ${extraNameRowsHtml(trk, idx)}
         btn.addEventListener('click', e => openNodeEditor(parseInt(e.currentTarget.getAttribute('data-idx'))));
     });
 
-    // Sự kiện Chọn Bão
     container.querySelectorAll('.btn-select').forEach(btn => {
         btn.addEventListener('click', (e) => {
             appState.activeTrackIndex = parseInt(e.target.getAttribute('data-idx'));
@@ -1255,7 +1383,6 @@ ${extraNameRowsHtml(trk, idx)}
         });
     });
 
-    // Sự kiện Xóa Bão
     container.querySelectorAll('.btn-del').forEach(btn => {
         btn.addEventListener('click', (e) => {
             saveState();
@@ -1287,9 +1414,6 @@ ${extraNameRowsHtml(trk, idx)}
     });
 }
 
-// ================= HỢP / TÁCH TRACK =================
-// Hợp: 2 track phải KHÔNG chồng thời gian (track trước kết thúc trước khi track sau bắt đầu)
-//. Tách: tại node đang chọn trên đường chính.
 let mergePickIdx = -1;
 
 function mergeL(vi, en) { return appState.currentLang === 'vi' ? vi : en; }
@@ -1298,7 +1422,6 @@ function mergeNotify(msg) {
 }
 function fmtMergeTime(ms) { return new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'; }
 
-// Mốc giờ (ms) của từng node chính (past + future) — cùng quy tắc với Node Editor.
 function getTrackPointTimesMs(track) {
     const pts = [...(track?.pastPoints || []), ...(track?.futurePoints || [])];
     const segMs = (appState.hoursPerTrackSegment || 6) * 3600000;
@@ -1315,7 +1438,6 @@ function getTrackPointTimesMs(track) {
     });
 }
 
-// Gắn timeMs cố định cho mọi node (để giữ đúng mốc giờ sau khi nối / tách).
 function stampTrackTimes(track) {
     const times = getTrackPointTimesMs(track);
     [...(track.pastPoints || []), ...(track.futurePoints || [])].forEach((p, i) => {
@@ -1326,7 +1448,6 @@ function stampTrackTimes(track) {
 
 function getTrackMainPoints(track) { return [...(track?.pastPoints || []), ...(track?.futurePoints || [])]; }
 
-// Giờ của từng node trên đường chính.
 function getTrackAnchorTimesMs(track) {
     const times = getTrackPointTimesMs(track);
     return times;
@@ -1350,15 +1471,12 @@ function validateTrackMerge(a, b) {
     const ra = mergeAnchorRange(getTrackAnchorTimesMs(a));
     const rb = mergeAnchorRange(getTrackAnchorTimesMs(b));
     if (!ra || !rb) {
-        // Có track hoàn toàn chưa có giờ → không so giờ được; xác định thứ tự theo
-        // khoảng cách: đầu nào của track này gần đầu nào của track kia nhất thì nối ở đó.
-        const dAB = mergeWorldDist(pa[pa.length - 1], pb[0]);   // a trước, b sau
-        const dBA = mergeWorldDist(pb[pb.length - 1], pa[0]);   // b trước, a sau
+        const dAB = mergeWorldDist(pa[pa.length - 1], pb[0]);
+        const dBA = mergeWorldDist(pb[pb.length - 1], pa[0]);
         return dAB <= dBA ? { ok: true, first: a, second: b } : { ok: true, first: b, second: a };
     }
     const aFirst = ra.start <= rb.start;
     const [first, second, r1, r2] = aFirst ? [a, b, ra, rb] : [b, a, rb, ra];
-    // Cho phép chồng thời gian: node trùng giờ sẽ bị ghi đè bằng node của track sau (xem mergeTracks).
     if (r2.end <= r1.end) {
         return { ok: false, msg: mergeL(
             `Không hợp lệ: track sau nằm gọn trong track trước (kết thúc ${fmtMergeTime(r2.end)} ≤ ${fmtMergeTime(r1.end)}).`,
@@ -1367,8 +1485,6 @@ function validateTrackMerge(a, b) {
     return { ok: true, first, second };
 }
 
-// Khoá sắp xếp khi ghép: node có giờ → giờ của nó; node thiếu giờ → bám theo node có giờ đứng trước
-// (hoặc đứng sau nếu nằm ở đầu) để giữ nguyên vị trí tương đối, không bị xáo trộn.
 function mergeSortKeys(list) {
     const keys = list.map(p => !Number.isFinite(p.timeMs) ? null : p.timeMs);
     let last = null, run = 0;
@@ -1395,8 +1511,6 @@ function mergeTracks(idxA, idxB) {
     stampTrackTimes(first);
     stampTrackTimes(second);
 
-    // Node của track trước trùng giờ với node track sau (hoặc nằm từ đầu phần dự báo của track sau
-    // trở đi) bị bỏ — dùng node (tọa độ...) của track sau ghi đè, không cảnh báo.
     const secondAnchor = getTrackAnchorTimesMs(second).filter(Number.isFinite);
     const secondTimes = new Set(secondAnchor);
     const secondFirstFuture = second.futurePoints[0];
@@ -1408,7 +1522,7 @@ function mergeTracks(idxA, idxB) {
     const secondName = String(second.name || '').trim();
     if (secondFirstPt && secondName && !/^\d+$/.test(secondName)
         && secondName !== String(first.name || '').trim() && !secondFirstPt.nameOv) {
-        secondFirstPt.nameOv = secondName;     // đổi tên giữa chừng theo cơ chế nameOv có sẵn
+        secondFirstPt.nameOv = secondName;
     }
 
     const combinedPast = [...firstAll, ...second.pastPoints];
@@ -1529,8 +1643,6 @@ function createTrackPoint(x, y, intensity, status) {
     };
 }
 
-// ĐÃ GỠ luật "2 điểm đầu của track tự vẽ phải là L" (chỉ còn là chuyện của lúc import).
-// Giữ các hàm bên dưới để không vỡ chỗ gọi, nhưng COUNT = 0 nên chúng không làm gì nữa.
 const MANUAL_START_LOW_COUNT = 0;
 const MANUAL_START_LOW_MAX_KT = 33;
 function isManualDrawnTrack(track) {
@@ -1632,7 +1744,6 @@ function getPointUnderMouse(worldPos) {
     const mapW = bgImage.width;
     const halfMapW = mapW / 2;
 
-    // Avoid [...pastPoints, ...futurePoints] here: this runs on every mousemove.
     for (let tIdx = 0; tIdx < appState.tracksList.length; tIdx++) {
         if (appState.isSingleTrackMode && tIdx !== appState.activeTrackIndex) continue;
 
@@ -1672,19 +1783,6 @@ function getPointUnderMouse(worldPos) {
     return null;
 }
 
-// --- NHÁNH NÓN DỰ BÁO (nhiều nón cùng chung 1 điểm gốc) ---
-// "Điểm gốc nón" = điểm quá khứ cuối cùng (pastPoints cuối), khi track đã có
-// ít nhất 1 điểm dự báo (futurePoints) — tức là đã có 1 cái nón đang tồn tại.
-//
-// FIX: track KHÔNG có track quá khứ (pastPoints rỗng) — ví dụ bão mới được vẽ
-// thẳng bằng các điểm dự báo, chưa từng có điểm quá khứ nào — vẫn cần có gốc
-// để tách nhánh. Trường hợp này dùng futurePoints[0] (điểm dự báo ĐẦU TIÊN,
-// coi như "vị trí hiện tại") làm gốc thay thế. Trước đây hàm này luôn đòi
-// pastPoints.length > 0, nên với track kiểu này trackHasForecastCone() luôn
-// trả về false → Shift+chuột phải không bao giờ tách được nhánh mới, chỉ nối
-// vào nhánh đang chọn như chuột phải thường (xem addForecastBranchWithPoint
-// bị bỏ qua trong nhánh mouseup).
-// ---- Mode (Normal / Forecast) đồng bộ + toast + "nhánh nón chờ" ----------------------
 function setHudMode(m) {
     const el = document.getElementById('modeSelect');
     if (el && el.value !== m) el.value = m;
@@ -1693,8 +1791,9 @@ function tcToast(msg) {
     let t = document.getElementById('tcToast');
     if (!t) { t = document.createElement('div'); t.id = 'tcToast'; t.className = 'tc-toast'; document.body.appendChild(t); }
     t.textContent = msg; t.classList.add('show');
-    clearTimeout(tcToast._t); tcToast._t = setTimeout(() => t.classList.remove('show'), 2200);
+    clearTimeout(tcToast._t); tcToast._t = setTimeout(() => t.classList.remove('show'), Math.min(7000, Math.max(2200, 1200 + String(msg).length * 45)));
 }
+window.showNotification = tcToast;
 function isForecastNodeOf(track, p) {
     if (!track || !p) return false;
     if (track.futurePoints.includes(p)) return true;
@@ -1703,9 +1802,6 @@ function isForecastNodeOf(track, p) {
 (function () {
     const m = document.getElementById('modeSelect');
     if (m) m.addEventListener('change', () => {
-        // 'change' chỉ bắn khi người dùng tự đổi dropdown (không bắn khi code gán .value):
-        // Forecast chọn tay = "dính" (chuột trái tiếp tục đặt điểm dự báo);
-        // Forecast do chuột phải / click điểm tự bật thì chuột trái sẽ về Normal.
         appState.modeManual = (m.value === 'forecast');
         if (m.value !== 'forecast') appState.pendingNewBranch = false;
     });
@@ -1726,10 +1822,6 @@ function trackHasForecastCone(track) {
     return getConeOriginPoint(track) !== null;
 }
 
-// Shift + chuột phải khi đang đặt điểm dự báo: tách ngay 1 nhánh nón mới,
-// dùng chung điểm gốc (điểm quá khứ cuối cùng) với nhánh chính/các nhánh cũ,
-// và điểm vừa click trở thành điểm đầu tiên của nhánh đó. Nhánh mới lập tức
-// được đặt làm nhánh "đang chọn".
 function addForecastBranchWithPoint(track, point) {
     saveState();
     if (!Array.isArray(track.futureBranches)) track.futureBranches = [];
@@ -1741,11 +1833,6 @@ function addForecastBranchWithPoint(track, point) {
     requestRedraw();
 }
 
-// Thêm 1 điểm dự báo (chuột phải, không giữ shift) — nối vào nhánh đang
-// "được chọn" (appState.activeForecastBranch, chọn bằng cách click vào 1 điểm
-// thuộc nhánh đó — xem mousedown). Nếu không có nhánh nào đang chọn (mặc định,
-// hoặc điểm được chọn thuộc nhánh chính) thì rơi về hành vi cũ: nối vào
-// futurePoints (nhánh chính).
 function insertForecastPoint(track, newPoint) {
     const branches = Array.isArray(track.futureBranches) ? track.futureBranches : [];
     const targetIsBranch = appState.activeForecastBranch && branches.includes(appState.activeForecastBranch);
@@ -1803,13 +1890,10 @@ let startPan = { x: 0, y: 0, screenX: 0, screenY: 0 };
 let hasMoved = false;
 
 let isRadiusDragging = false;
-let radiusTargetType = 34; // ngưỡng gió đang kéo: 34 / 50 (Ctrl) / 64 (Shift)
+let radiusTargetType = 34;
 
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
-// Keyboard zoom: - zooms out; + or = zooms in.
-// Use the canvas center as the anchor so keyboard zoom is predictable and does not
-// depend on the mouse position. Numpad +/- are supported as well.
 window.addEventListener('keydown', (e) => {
     const tag = e.target && e.target.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
@@ -1830,22 +1914,16 @@ window.addEventListener('keydown', (e) => {
     let newZoom = oldZoom * factor;
     newZoom = Math.max(MIN_ZOOM, Math.min(30, newZoom));
 
-    // Keep the canvas center fixed in screen space.
     const centerX = viewW / 2;
     const centerY = viewH / 2;
     appState.cameraOffset.x = centerX - (centerX - appState.cameraOffset.x) * (newZoom / oldZoom);
     appState.cameraOffset.y = centerY - (centerY - appState.cameraOffset.y) * (newZoom / oldZoom);
     appState.cameraZoom = newZoom;
 
-    // Manual zoom should not break follow mode: the next follow frame keeps the
-    // newly selected zoom while re-centering the storm.
     if (typeof clampCamera === 'function') clampCamera();
     if (typeof requestRedraw === 'function') requestRedraw();
 }, { passive: false });
 
-// Smooth Zoom (Settings > Map & Camera): mỗi nấc cuộn chỉ đặt zoom ĐÍCH; một vòng rAF riêng nội suy
-// zoom hiện tại tới đích theo kiểu ease, giữ điểm dưới con trỏ đứng yên.
-// Cuộn liên tiếp thì đích được nhân dồn và hoạt ảnh bắt đầu lại từ zoom hiện tại.
 const SMOOTH_ZOOM_SEC = 0.1;
 let smoothZoomAnim = null, smoothZoomRaf = 0;
 
@@ -1859,7 +1937,7 @@ function smoothZoomStep() {
     const a = smoothZoomAnim;
     if (!a) return;
     const t = Math.max(0, Math.min(1, (performance.now() - a.startTime) / (SMOOTH_ZOOM_SEC * 1000)));
-    const eased = 1 - Math.pow(1 - t, 3);   // ease-out cubic, giống hoạt ảnh ngắn của Auto Zoom
+    const eased = 1 - Math.pow(1 - t, 3);
     const zoom = a.startZoom + (a.targetZoom - a.startZoom) * eased;
     appState.cameraZoom = zoom;
     appState.cameraOffset.x = a.mouseX - a.worldX * zoom;
@@ -1898,7 +1976,6 @@ canvas.addEventListener('wheel', (e) => {
             startZoom: curZoom,
             targetZoom: target,
             mouseX, mouseY,
-            // điểm bản đồ đang nằm dưới con trỏ: giữ cố định trong suốt hoạt ảnh
             worldX: (mouseX - appState.cameraOffset.x) / curZoom,
             worldY: (mouseY - appState.cameraOffset.y) / curZoom
         };
@@ -1940,7 +2017,6 @@ canvas.addEventListener('mousemove', (e) => {
             if (isBgLoaded && bgImage.width > 0 && Math.abs(dx) > bgImage.width / 2) dx -= Math.sign(dx) * bgImage.width;
             const dy = worldMousePos.y - dp.y;
             const dist = Math.hypot(dx, dy);
-            // Góc phần tư theo hướng kéo: NE(0) SE(1) SW(2) NW(3)
             const quad = dx >= 0 ? (dy < 0 ? 0 : 1) : (dy >= 0 ? 2 : 3);
             WindField.migrateLegacy(dp);
             if (!dp.rq) dp.rq = {};
@@ -1952,18 +2028,15 @@ canvas.addEventListener('mousemove', (e) => {
         } else {
             appState.draggedPoint.x = worldMousePos.x;
 
-            // --- GIỚI HẠN BÁN CẦU KHI KÉO ĐIỂM ---
             const trk = appState.tracksList[appState.activeTrackIndex];
             if (trk) {
                 const hemi = getTrackHemisphere(trk);
                 const equatorY = bgImage.height / 2;
-                const margin = 2; // Khoảng đệm nhỏ tránh đè sát xích đạo
+                const margin = 2;
 
                 if (hemi === 1) {
-                    // Track thuộc Bắc bán cầu -> Giữ y ở nửa trên (y <= equatorY)
                     appState.draggedPoint.y = Math.min(worldMousePos.y, equatorY - margin);
                 } else if (hemi === -1) {
-                    // Track thuộc Nam bán cầu -> Giữ y ở nửa dưới (y >= equatorY)
                     appState.draggedPoint.y = Math.max(worldMousePos.y, equatorY + margin);
                 } else {
                     appState.draggedPoint.y = worldMousePos.y;
@@ -2011,10 +2084,6 @@ canvas.addEventListener('mousedown', (e) => {
         const statusEl = document.getElementById('statusSelect');
         if (statusEl) statusEl.value = normalizePointStatus(hit.point);
 
-        // Click vào 1 điểm sẽ luôn "chọn" đúng nhánh chứa điểm đó — nhánh phụ
-        // nếu điểm nằm trong futureBranches, hoặc null (= nhánh chính/futurePoints)
-        // nếu không. Nhánh đang chọn là nhánh sẽ nhận điểm dự báo tiếp theo
-        // (chuột phải, không giữ shift) và được vẽ sáng hơn các nhánh khác.
         const clickedBranch = Array.isArray(hitTrack.futureBranches)
             ? hitTrack.futureBranches.find(b => Array.isArray(b) && b.includes(hit.point))
             : null;
@@ -2024,7 +2093,6 @@ canvas.addEventListener('mousedown', (e) => {
         setHudMode(isForecastNodeOf(hitTrack, hit.point) ? 'forecast' : 'normal');
 
         if (e.button === 2 && window.__tcLongPress && hit.point === getConeOriginPoint(hitTrack)) {
-            // Nhấn giữ (cảm ứng) ở điểm đầu nón → chuẩn bị nhánh MỚI: điểm dự báo kế tiếp sẽ mở nhánh.
             appState.pendingNewBranch = true;
             appState.activeForecastBranch = null;
             appState.draggedPoint = null;
@@ -2053,8 +2121,6 @@ canvas.addEventListener('mouseup', (e) => {
     }
 
     if (!hasMoved && !isRadiusDragging ) {
-        // Double-click on empty space = deselect the active track.
-        // Double-click on a point is ignored (no point-creation side effect).
         if (e.detail >= 2) {
             appState.draggedPoint = null;
             isRadiusDragging = false;
@@ -2070,24 +2136,19 @@ canvas.addEventListener('mouseup', (e) => {
             if (appState.activeTrackIndex === -1) createNewTrack();
             const currentTrack = appState.tracksList[appState.activeTrackIndex];
 
-            // --- BẮT ĐẦU: LOGIC KIỂM TRA VƯỢT XÍCH ĐẠO ---
             if (isBgLoaded) {
                 const trackHemi = getTrackHemisphere(currentTrack);
                 const equatorY = bgImage.height / 2;
                 const newPointHemi = wPos.y < equatorY ? 1 : -1;
 
-                // Nếu cơn bão đã xác định bán cầu (trackHemi !== 0)
-                // và người dùng cố tình click đặt điểm sang bán cầu đối diện
                 if (trackHemi !== 0 && trackHemi !== newPointHemi) {
-                    showEquatorModal(); // Hiển thị popup cảnh báo
+                    showEquatorModal();
 
-                    // Reset trạng thái kéo chuột và hủy việc đặt điểm
                     appState.draggedPoint = null;
                     isRadiusDragging = false;
                     return;
                 }
             }
-            // --- KẾT THÚC: LOGIC KIỂM TRA VƯỢT XÍCH ĐẠO ---
 
             const currentIntensity = document.getElementById('intensitySelect').value;
             const statusEl = document.getElementById('statusSelect');
@@ -2099,9 +2160,8 @@ canvas.addEventListener('mouseup', (e) => {
             const asForecast = e.button === 2
                 || (e.button === 0 && modeIsForecast && (appState.modeManual || appState.pendingNewBranch));
             if (asForecast) setHudMode('forecast');
-            else if (e.button === 0 && modeIsForecast) setHudMode('normal'); // Forecast tự bật -> chuột trái về Normal
+            else if (e.button === 0 && modeIsForecast) setHudMode('normal');
             if (!asForecast) {
-                // Left click (Normal mode) = normal/past track point.
                 appState.pendingNewBranch = false;
                 appState.activeForecastBranch = null;
                 insertPointToTrack(currentTrack, newPt, true);
@@ -2110,17 +2170,11 @@ canvas.addEventListener('mouseup', (e) => {
                     appState.pendingNewBranch = false;
                     addForecastBranchWithPoint(currentTrack, newPt);
                 } else if (e.shiftKey && trackHasForecastCone(currentTrack)) {
-                    // Giữ Shift khi đặt điểm dự báo = tách 1 nhánh nón MỚI ngay
-                    // tại điểm này (dùng chung gốc với nhánh chính/các nhánh cũ).
-                    // Nhánh mới lập tức trở thành nhánh "đang chọn".
                     addForecastBranchWithPoint(currentTrack, newPt);
                 } else {
-                    // Right click (không giữ shift) = nối điểm vào nhánh đang
-                    // chọn (xem insertForecastPoint) — mặc định là nhánh chính.
                     insertForecastPoint(currentTrack, newPt);
                 }
             }
-            // 2 điểm đầu của track tự vẽ luôn là L.
             enforceManualTrackStartLow(currentTrack);
         }
     }
@@ -2140,12 +2194,10 @@ if (statusSelectEl) {
     });
 }
 
-// Trả về: 1 (Bắc bán cầu), -1 (Nam bán cầu), 0 (Track chưa có điểm nào)
 function getTrackHemisphere(track) {
     const allPoints = [...track.pastPoints, ...track.futurePoints];
     if (allPoints.length === 0 || !isBgLoaded) return 0;
     const equatorY = bgImage.height / 2;
-    // Tìm điểm đầu tiên không phải điểm đang kéo để làm chuẩn
     const basePoint = allPoints.find(p => p !== appState.draggedPoint) || allPoints[0];
     return basePoint.y < equatorY ? 1 : -1;
 }
@@ -2171,9 +2223,6 @@ function createConePath(pointsList, mapW, realNodes) {
             else if (diff < -mapW / 2) currOffsetX += mapW;
             localPoints.push({
                 x: curr.x + currOffsetX, y: curr.y, intensity: curr.intensity,
-                // Giữ lại segIndexA/segT (nếu điểm này đến từ spline nội suy) — cần để
-                // tính "chỉ số node thật" cho chế độ mở nón theo Node, không phụ thuộc
-                // vào việc đường track đang bật hay tắt Curved Spline.
                 segIndexA: curr.segIndexA, segT: curr.segT
             });
         }
@@ -2184,40 +2233,10 @@ function createConePath(pointsList, mapW, realNodes) {
     let totalDist = 0;
     let nodes = [];
 
-    // "Điểm neo chỉ số node" — dùng để quy chỉ số node của localPoints[0] về 0,
-    // BẤT KỂ localPoints[0] đến từ đâu trong track gốc. Khi bật Curved Spline,
-    // segIndexA của các điểm nội suy là chỉ số TOÀN CỤC trong mảng gốc
-    // [...pastPoints, ...futurePoints] (xem getSmoothSplinePoints) — nếu track có
-    // càng nhiều điểm quá khứ thì segIndexA của điểm đầu tiên trong localPoints
-    // (thường là điểm quá khứ cuối cùng, nối vào để nón liền mạch) càng lớn.
-    // Trước đây code dùng thẳng segIndexA đó làm "chỉ số node thật" nên nón bị
-    // cộng dồn theo SỐ ĐIỂM QUÁ KHỨ phía trước — càng nhiều track quá khứ, nón
-    // càng phình to ngay từ node đầu, thậm chí nhảy vọt ngay ở node thứ 2 (do
-    // node đầu bị ép cứng radius=2 rồi node kế tiếp bung ra kích thước "thật",
-    // gây hình đầu to như con nòng nọc). Trừ đi điểm neo này để chỉ số node
-    // luôn bắt đầu lại từ 0 tại localPoints[0], giống hệt cách chế độ tắt Curved
-    // Spline vẫn tính (i=0 tại điểm bắt đầu của đoạn đang vẽ nón).
     const nodeIndexAnchor = (typeof localPoints[0]?.segIndexA === 'number')
         ? localPoints[0].segIndexA + (localPoints[0].segT || 0)
         : 0;
 
-    // FIX "nón tự cộng thêm bán kính khi bật Curved + đặt điểm mới": chế độ mở
-    // nón theo totalDist (nhánh else bên dưới) trước đây cộng dồn khoảng cách
-    // giữa các MẪU SPLINE đã nội suy. Catmull-Rom dùng điểm nhìn trước (p3) để
-    // tính tiếp tuyến, nên hễ thêm 1 điểm dự báo mới, đoạn cong CUỐI CÙNG (ngay
-    // trước điểm mới) đổi hình dạng RETROACTIVELY dù các node cũ không hề dịch
-    // chuyển — kéo theo totalDist của các mẫu trong đoạn đó đổi theo. Vì
-    // getConeRatio() có ngưỡng bậc thang (0.25/0.50/1.00), chỉ cần totalDist
-    // nhích qua 1 ngưỡng là bán kính cả đoạn nhảy vọt — nhìn như nón cũ "tự
-    // phình ra". Tắt Curved thì hết vì lúc đó totalDist cộng thẳng trên các
-    // node thật (ổn định, không qua spline).
-    //
-    // Fix: nếu có `realNodes` (mảng node THẬT — không qua spline, cùng hệ chỉ
-    // số toàn cục với segIndexA), tính lại "quãng đường đã đi" bằng cách nội
-    // suy trên khoảng cách ĐƯỜNG THẲNG giữa các node thật — giá trị này chỉ
-    // phụ thuộc vị trí node thật, không đổi khi đường cong đổi hình dạng. Hình
-    // dạng nón vẫn vẽ đúng theo đường cong (localPoints); chỉ công thức BÁN
-    // KÍNH đổi nguồn dữ liệu sang thứ ổn định hơn.
     let realNodeDistAt = null;
     let realNodeAnchorDist = 0;
     if (Array.isArray(realNodes) && realNodes.length > 1) {
@@ -2236,24 +2255,6 @@ function createConePath(pointsList, mapW, realNodes) {
         realNodeAnchorDist = realNodeDistAt(nodeIndexAnchor);
     }
 
-    // FIX "mở nón theo Node bị phình/bóp bất thường ở đoạn cong / spline dày":
-    // công thức cũ tính "chỉ số node thật" bằng segIndexA + segT — segT là THAM
-    // SỐ SPLINE (t chạy đều 0..1 qua SAMPLES_PER_SEGMENT mẫu/đoạn), KHÔNG PHẢI tỉ
-    // lệ khoảng cách thật đã đi. Ở những đoạn track cong nhiều, các mẫu spline dồn
-    // rất sát nhau về khoảng cách PIXEL dù segT vẫn tăng đều đặn từng bước như mọi
-    // nơi khác — nghĩa là trên một đoạn cực ngắn (vài pixel), bán kính vẫn cộng
-    // thêm đúng lượng "mỗi mẫu +nodeGrowth×50" y như đoạn thẳng bình thường, tạo
-    // ra một vòng tròn mới lớn hơn hẳn ngay sát vòng trước — chính là cục phình/
-    // bóp bất thường mà bro chỉ ra, và là NGUYÊN NHÂN GỐC của "cục bướu" từ đầu.
-    //
-    // Sửa: nội suy "chỉ số node thật" theo TỈ LỆ QUÃNG ĐƯỜNG CUNG THẬT đã đi
-    // trong từng đoạn (giữa node thật k và k+1), thay vì theo segT. Cách này chỉ
-    // quan tâm 2 node thật ở 2 đầu đoạn: quãng đường cung thật của TOÀN đoạn
-    // (tổng khoảng cách pixel giữa các mẫu spline liên tiếp trong đoạn đó) làm
-    // mẫu số, quãng đường đã đi tính từ đầu đoạn tới mẫu hiện tại làm tử số — nên
-    // dù mẫu có dồn dày cỡ nào ở 1 khúc cong, phần bán kính cộng thêm tại đó vẫn
-    // tỉ lệ ĐÚNG với khoảng cách pixel thật đã di chuyển, không còn phụ thuộc vào
-    // số lượng mẫu/spline dày hay thưa nữa.
     let sampleArcDist = [0];
     for (let i = 1; i < localPoints.length; i++) {
         let dx = localPoints[i].x - localPoints[i - 1].x;
@@ -2264,7 +2265,7 @@ function createConePath(pointsList, mapW, realNodes) {
     let segArcEnd = new Map();
     {
         let prevSeg = null;
-        const segRelStart = new Map(); // chỉ số node (tương đối) của mẫu ĐẦU TIÊN trong mỗi đoạn
+        const segRelStart = new Map();
         let lastIdxRel = 0;
         for (let i = 0; i < localPoints.length; i++) {
             let idx = (typeof localPoints[i].segIndexA === 'number')
@@ -2281,10 +2282,6 @@ function createConePath(pointsList, mapW, realNodes) {
         }
         if (prevSeg !== null) {
             let endArc = sampleArcDist[sampleArcDist.length - 1];
-            // Đoạn CUỐI có thể mới chỉ được vẽ MỘT PHẦN (mẫu cuối chưa chạm biên đoạn kế). Nếu coi mẫu cuối
-            // là điểm kết thúc của cả đoạn (frac = 1) thì realNodeIndex bị làm tròn LÊN thành node kế tiếp
-            // và bán kính đầu nón nhảy bậc. Với đoạn chưa trọn vẹn, ngoại suy quãng đường CUNG của cả đoạn
-            // theo tỉ lệ tham số đã đi được để frac phản ánh đúng tiến độ thật. Đoạn đầy đủ thì không đổi.
             const startRel = segRelStart.get(prevSeg);
             const fullLen = (prevSeg + 1) - startRel;
             const doneLen = lastIdxRel - startRel;
@@ -2304,21 +2301,11 @@ function createConePath(pointsList, mapW, realNodes) {
 
         let widthMul = (typeof appState.coneWidthMultiplier === 'number' && appState.coneWidthMultiplier > 0) ? appState.coneWidthMultiplier : 1.0;
         let radius;
-        // Đầu nón nhọn về 0: phần cộng cố định 3px trước đây làm bán kính nhảy vọt ngay
-        // sau node đầu. Giờ nó tăng TUYẾN TÍNH từ 0 -> 3 theo quãng đường cung từ đầu nón
-        // (TIP_RAMP_LEN px), nên các vòng tròn lớn dần đều từ 0.
         const TIP_RAMP_LEN = 60;
         const tipOffset = 3 * Math.min(1, sampleArcDist[i] / TIP_RAMP_LEN);
 
         if (appState.coneNodeWidthEnabled) {
-            // Chế độ mở nón THEO NODE — TÁCH BIỆT HOÀN TOÀN khỏi chế độ theo totalDist
-            // bên dưới (else). Hai chế độ là loại trừ lẫn nhau (exclusive), không cộng
-            // dồn vào nhau: bán kính ở đây CHỈ phụ thuộc vị trí thật trên track (theo
-            // khoảng cách), không đọc baseValue/ratio/totalDist ở nhánh else.
             let nodeGrowth = (typeof appState.coneNodeWidthGrowth === 'number' && appState.coneNodeWidthGrowth >= 0) ? appState.coneNodeWidthGrowth : 0;
-            // "Chỉ số node thật" — phần nguyên là số thứ tự đoạn (segment) giữa 2 node
-            // thật, phần thập phân là TỈ LỆ KHOẢNG CÁCH CUNG THẬT đã đi trong đoạn đó
-            // (xem sampleArcDist/segArcStart/segArcEnd ở trên) — KHÔNG dùng segT nữa.
             let idxRaw = (typeof localPoints[i].segIndexA === 'number')
                 ? (localPoints[i].segIndexA + (localPoints[i].segT || 0)) - nodeIndexAnchor
                 : i;
@@ -2328,25 +2315,10 @@ function createConePath(pointsList, mapW, realNodes) {
             let segSpan = segEnd - segStart;
             let fracByDist = segSpan > 1e-6 ? Math.max(0, Math.min(1, (sampleArcDist[i] - segStart) / segSpan)) : 0;
             let realNodeIndex = segK + fracByDist;
-            // Nhân với SAMPLES_PER_SEGMENT (=50) để độ "to" của nón theo Node giữ
-            // đúng cảm giác cũ lúc Curved Spline còn tăng dần qua cả trăm mẫu/đoạn
-            // (chứ không chỉ 1 bước/node thật) — xem thêm control 'coneNodeWidthControl'
-            // trong editor.js: nhãn hiển thị (valConeNodeWidth) đã được cập nhật để
-            // hiện ĐÚNG số px thật mỗi node sẽ tăng (nodeGrowth × 50), khớp với giá trị
-            // dùng ở đây, thay vì hiện thẳng giá trị thô của slider (từng lệch 50 lần
-            // so với thực tế). Điểm ĐẦU vẫn ép cứng r=2 (node gốc), nên bước nhảy từ
-            // node gốc sang node kế tiếp vẫn sẽ lớn hơn các bước sau nếu track có rất ít
-            // node thật — đó là hành vi mong muốn (đầu nón nhỏ, mở nhanh dần), không
-            // còn phải là bug hình học (đã fix riêng ở buildContinuousOuterEnvelope).
             const SAMPLES_PER_SEGMENT = TRACK_SPLINE_SAMPLES_PER_SEGMENT;
             let nodeWidthValue = realNodeIndex * nodeGrowth * SAMPLES_PER_SEGMENT;
             radius = ((i === 0) ? 0 : (tipOffset + nodeWidthValue)) * widthMul;
         } else {
-            // Chế độ mở nón THEO TOTALDIST (cũ) — chỉ chạy khi chế độ Node đang TẮT.
-            // Dùng "quãng đường thật" (ổn định, xem realNodeDistAt ở trên) thay cho
-            // totalDist cộng dồn theo mẫu cong nếu có realNodes; nếu không có
-            // (VD: không bật Curved Spline nên localPoints vốn đã là node thật) thì
-            // totalDist cộng dồn trực tiếp vẫn đúng và được giữ nguyên như cũ.
             let stableTotalDist = totalDist;
             if (realNodeDistAt && typeof localPoints[i].segIndexA === 'number') {
                 const absIdx = localPoints[i].segIndexA + (localPoints[i].segT || 0);
@@ -2357,22 +2329,6 @@ function createConePath(pointsList, mapW, realNodes) {
             radius = ((i === 0) ? 0 : (tipOffset + baseValue * ratio)) * widthMul;
         }
 
-        // Chặn bước nhảy bán kính giữa 2 node liên tiếp không vượt quá khoảng cách
-        // giữa chúng — tránh lỗi hình học đường bao (tangent) khi 1 vòng tròn gần như
-        // "nuốt" vòng tròn kế bên (rDiff ~ d), là nguyên nhân chính gây méo/lệch nón.
-        // FIX "đầu nón vẫn còn 1 cục u/kink dù đã fix node bị rời": ngưỡng 0.95 cũ vẫn
-        // cho phép rDiff áp sát 95% khoảng cách — tức góc tiếp tuyến (alpha, xem
-        // buildContinuousOuterEnvelope) áp sát ~72°, RẤT gần vùng suy biến 90° (lúc đó
-        // 2 vòng tròn gần như tiếp xúc nhau ở 1 điểm, tiếp tuyến gần như vuông góc với
-        // hướng track). Khi bật "to như cũ" (nodeGrowth×50), mức tăng mong muốn mỗi
-        // đoạn hầu như LUÔN vượt quá khoảng cách sẵn có -> hầu hết các đoạn đều bị ép
-        // sát luôn ở ngưỡng 0.95 này suốt dọc track, chứ không chỉ 1 chỗ — một trạng
-        // thái "cưỡi sát rìa hình học" rất dễ vỡ: chỉ cần lệch nhỏ về khoảng cách giữa
-        // 2 mẫu (VD mẫu spline dồn cụm gần đầu nón, xem comment ở buildSmoothedBranchGeometry)
-        // là đủ gây ra cục bướu/kink nhìn thấy được. Hạ ngưỡng xuống 0.8 (alpha tối đa
-        // ~53° thay vì ~72°) để luôn có biên an toàn hình học, không đổi được TỔNG kích
-        // thước nón bao nhiêu (vẫn đạt đúng bán kính mục tiêu, chỉ mất thêm 1 chút
-        // khoảng cách để "đuổi kịp" thay vì bám sát rìa suy biến).
         if (i > 0) {
             let prevR = nodes[i - 1].r;
             let dx2 = localPoints[i].x - localPoints[i - 1].x;
@@ -2386,20 +2342,6 @@ function createConePath(pointsList, mapW, realNodes) {
     }
 
     if (appState.isSmoothTrackInEditMode && nodes.length > 2) {
-        // FIX "nón mở rộng không đều (đuôi thắt + đầu phình như giọt nước)":
-        // bộ lọc cũ là trung bình trượt (rPrev + 2*rCurr + rNext)/4 theo CHỈ SỐ MẢNG,
-        // với 2 đầu mút bị "kẹp" (clamp index) — tức là node đầu/cuối tự lấy chính
-        // nó làm hàng xóm. Lặp 5 lần thì 2 đầu bị kéo phẳng lại (đạo hàm về 0):
-        // bán kính gần như đứng yên ở đoạn đầu (thân nón song song như cái đuôi),
-        // rồi bung mạnh ở giữa, rồi lại dẹt ở đoạn cuối (đầu tròn phình ra). Ngay cả
-        // khi bán kính vốn tăng TUYẾN TÍNH theo quãng đường, sau lọc nó thành chữ S.
-        //
-        // Bộ lọc mới bảo toàn xu hướng tuyến tính: mỗi node được trộn 50/50 với giá
-        // trị nội suy tuyến tính từ 2 hàng xóm TẠI ĐÚNG VỊ TRÍ (khoảng cách) của nó
-        // — nên dốc tuyến tính đi qua nguyên vẹn (kể cả khi khoảng cách giữa các
-        // mẫu không đều, VD mẫu cuối do subsample stride), còn "bậc thang" của
-        // getConeRatio() vẫn được làm mượt như trước. 2 node đầu mút được giữ
-        // nguyên (không bị kéo phẳng nữa).
         for (let k = 0; k < 5; k++) {
             const smoothed = nodes.map(n => n.r);
             for (let i = 1; i < nodes.length - 1; i++) {
@@ -2415,21 +2357,6 @@ function createConePath(pointsList, mapW, realNodes) {
         }
     }
 
-    // Chặn lại bước nhảy bán kính giữa 2 node liền kề LẦN NỮA, SAU KHI làm mượt
-    // (bộ lọc trung bình trượt 5 lần ở trên). Lượt clamp ĐẦU (lúc tính radius thô,
-    // phía trên) chỉ áp dụng trước khi làm mượt — nhưng chính bộ lọc làm mượt lại
-    // có thể phá vỡ điều kiện đó: nó trộn bán kính theo TRỌNG SỐ Ở CHỈ SỐ MẢNG,
-    // không quan tâm khoảng cách vật lý thật giữa các mẫu. Ngay sát 2 đầu mút
-    // đường cong (đặc biệt là node cuối), các mẫu spline (centripetal Catmull-Rom)
-    // dồn lại RẤT SÁT nhau về khoảng cách, nên chỉ cần rò rỉ một chút bán kính từ
-    // mẫu lân cận (vốn cách xa hơn) qua bộ lọc làm mượt là đủ khiến |Δbán kính|
-    // vượt quá khoảng cách giữa 2 mẫu đó — đúng điều kiện suy biến hình học tiếp
-    // tuyến ngoài (asin bị ép sát ±90°) — tạo ra vệt phình/gãy ngay tại đầu nón,
-    // dù lượt clamp lúc đầu đã chặn đúng. Clamp lại 2 CHIỀU (xuôi rồi ngược) ở đây
-    // để đảm bảo MỌI cặp node liền kề, kể cả sau khi làm mượt, luôn thoả điều kiện
-    // an toàn cho buildContinuousOuterEnvelope bên dưới. Dùng chung ngưỡng 0.8 (thay
-    // vì 0.95 cũ) với clamp lúc tính radius thô ở trên — 0.95 vẫn cho alpha áp sát
-    // ~72°, quá gần vùng suy biến 90°; 0.8 cho biên an toàn hơn hẳn (~53°).
     for (let i = 1; i < nodes.length; i++) {
         let d = Math.hypot(nodes[i].x - nodes[i - 1].x, nodes[i].y - nodes[i - 1].y);
         let maxJump = d * 0.8;
@@ -2441,7 +2368,6 @@ function createConePath(pointsList, mapW, realNodes) {
         if (nodes[i].r - nodes[i + 1].r > maxJump) nodes[i].r = nodes[i + 1].r + maxJump;
     }
 
-    // 3D: globe.js dựng nón trên cầu từ chính các node (x,y,r) này — lưu cạnh Path2D (WeakMap, không tốn khi path bị GC).
     const _conePath = buildContinuousOuterEnvelope(nodes);
     if (_conePath) window.__coneNodes.set(_conePath, nodes.map(n => ({ x: n.x, y: n.y, r: n.r })));
     return _conePath;
@@ -2450,61 +2376,9 @@ window.__coneNodes = window.__coneNodes || new WeakMap();
 
 function buildContinuousOuterEnvelope(nodes) {
     if (!nodes || nodes.length === 0) return null;
-    // Node đầu (tip) có r = 0 => đầu nón nhọn về 0; vẫn phải giữ lại để tiếp tuyến nối vào nó.
     let validNodes = nodes.filter(n => n.tip || n.r > 0.1);
     if (validNodes.length === 0) return null;
 
-    // FIX "đầu nón phình ra rời rạc, tiếp tuyến không nối vào": bản cũ khi gặp
-    // 2 điểm liên tiếp gần trùng nhau (d < 0.001 — RẤT hay xảy ra ở sát 2 đầu
-    // đường cong, nơi mẫu spline dồn cực sát nhau, xem comment ở createConePath)
-    // thì `continue` bỏ hẳn cặp đó khỏi leftTangents/rightTangents. Nếu cặp bị
-    // bỏ rơi đúng vào node CUỐI (đầu nón), `lastLeft.endNode`/`lastRight.endNode`
-    // dùng để đóng nón (bên dưới) sẽ trỏ nhầm vào node áp chót — vòng cung đóng
-    // nón vẽ sai vị trí, còn vòng tròn bán kính lớn của node đầu thật thì không
-    // được tiếp tuyến nào bao quanh, "trôi" tự do ra ngoài phần đã vẽ -> nhìn
-    // như cái đầu tự nhiên phình ra và tách rời khỏi thân nón.
-    // Sửa: gộp các node gần trùng nhau LẠI THÀNH MỘT trước khi dựng tiếp tuyến
-    // (giữ bán kính lớn hơn — nón không bao giờ nên hẹp lại khi đi tới), để mọi
-    // node valid đều chắc chắn có mặt trong leftTangents/rightTangents, không
-    // node nào bị "biến mất" giữa chừng.
-    // FIX "vỏ lồi (hull) làm mất luôn chỗ track bẻ cong, nón thành hình cái diều
-    // 2 cạnh thẳng": bản vá trước dùng thuật toán vỏ lồi đầy đủ (Graham scan kiểu
-    // tiếp tuyến) để loại bỏ MỌI node bị "nuốt" trong bao tiếp tuyến của 2 node xa
-    // hơn — về mặt hình học không sai (không làm mất phần diện tích), nhưng nó
-    // coi những node nằm giữa 1 khúc cong THẬT của track cũng là "thừa" y hệt như
-    // node bị lỗi do mẫu spline dồn cụm, nên cắt thẳng luôn qua chỗ cong, làm nón
-    // không còn bám theo hình dạng track nữa. Gốc rễ thật sự của cái bướu ban đầu
-    // KHÔNG phải là "cần vỏ lồi toàn cục", mà là 2 node kề nhau ở RẤT SÁT nhau về
-    // khoảng cách (mẫu spline dồn cụm gần đầu/cuối đường cong — xem comment ở
-    // createConePath) trong khi bán kính lại chênh lệch đáng kể — cặp gần-trùng-
-    // nhau này gây suy biến góc tiếp tuyến (alpha gần ±90°) dù ngưỡng dedupe cũ
-    // (dd < 0.001, tức chưa tới 1 phần nghìn pixel) gần như không bao giờ bắt được
-    // các cặp "gần trùng nhưng không trùng hẳn" đó.
-    // Sửa: NÂNG ngưỡng gộp lên một khoảng đủ để bắt các cụm mẫu dồn sát (constant
-    // nhỏ, không phụ thuộc bán kính, vì đây là hiện tượng lấy mẫu — không phải
-    // hiện tượng hình học của nón) — 1.5px là đủ diệt các cụm mẫu dồn cực sát mà
-    // vẫn không đụng tới khoảng cách giữa các node track thật (luôn lớn hơn nhiều
-    // lần 1.5px ở mọi zoom hợp lý). Việc dựng tiếp tuyến quay lại làm THEO TỪNG
-    // CẶP NODE LIÊN TIẾP như code gốc (không dùng vỏ lồi nữa) để nón luôn bám sát
-    // hình dạng cong thật của track.
-    // FIX "nón sụp thành 1 vòng tròn duy nhất, mất hẳn cả đầu track": bản cũ so
-    // `curr` với `prev` — tức là ĐIỂM VỪA ĐƯỢC GIỮ LẦN TRƯỚC, mà điểm đó có thể
-    // chính nó đã là kết quả gộp của bước trước đó. So kiểu "domino" thế này
-    // không có gì chặn một CHUỖI DÀI các điểm, mỗi cặp kề nhau lệch chưa tới
-    // NODE_MERGE_EPS, nhưng cộng dồn qua hàng chục/trăm điểm thì tổng khoảng
-    // cách đầu-cuối chuỗi lại rất lớn — hoàn toàn có thể xảy ra khi bản thân
-    // TRACK THẬT có các node kề nhau cách nhau chỉ vài-vài-chục đơn vị toạ độ
-    // (track "bò" chậm, đặt điểm sát nhau), không cần phải là mẫu spline dồn
-    // cụm bất thường. Domino kiểu này từng gộp mất SẠCH cả trăm mẫu xuống còn
-    // ĐÚNG 1 node duy nhất (rơi vào nhánh validNodes.length === 1 bên dưới),
-    // vẽ ra 1 vòng tròn cô lập gần cuối track — mất hẳn phần đầu/thân track,
-    // đúng như trường hợp bro báo cáo (track có pastPoints, các node dự báo
-    // đặt tương đối gần nhau).
-    // Sửa: so khoảng cách với "điểm neo" (anchor) — vị trí của điểm ĐẦU TIÊN
-    // trong nhóm đang gộp — thay vì so với điểm được giữ lần trước. Một nhóm
-    // gộp giờ chỉ có thể lan rộng tối đa NODE_MERGE_EPS quanh 1 điểm neo cố
-    // định (đúng ý định ban đầu: diệt cụm mẫu THỰC SỰ đứng gần như trùng
-    // nhau), không còn trôi dạt cộng dồn qua hàng loạt điểm kề nhau nữa.
     const NODE_MERGE_EPS = 1.5;
     let dedupedNodes = [validNodes[0]];
     let mergeAnchor = validNodes[0];
@@ -2512,8 +2386,6 @@ function buildContinuousOuterEnvelope(nodes) {
         let curr = validNodes[i];
         let dd = Math.hypot(curr.x - mergeAnchor.x, curr.y - mergeAnchor.y);
         if (dd < NODE_MERGE_EPS) {
-            // Trùng vị trí: giữ lại node có bán kính LỚN hơn (không đánh mất
-            // node đầu thật nếu nó chính là node cuối cùng của track).
             let prevKept = dedupedNodes[dedupedNodes.length - 1];
             if (!prevKept.tip) {
                 dedupedNodes[dedupedNodes.length - 1] = (curr.r > prevKept.r) ? curr : prevKept;
@@ -2532,11 +2404,6 @@ function buildContinuousOuterEnvelope(nodes) {
         return path;
     }
 
-    // Dựng tiếp tuyến ngoài THEO TỪNG CẶP NODE LIÊN TIẾP (giữ đúng hình dạng cong
-    // của track — không dùng vỏ lồi toàn cục, xem comment ở NODE_MERGE_EPS phía
-    // trên để biết lý do). Cặp node kề nhau giờ đã được đảm bảo cách nhau tối
-    // thiểu NODE_MERGE_EPS nên góc tiếp tuyến (alpha) không còn rơi vào vùng suy
-    // biến gần ±90° do khoảng cách gần-bằng-0 nữa.
     let leftTangents = [];
     let rightTangents = [];
     for (let i = 0; i < validNodes.length - 1; i++) {
@@ -2630,19 +2497,6 @@ function drawLine(x1, y1, x2, y2, strokeStyle, lineWidth, dashStyle, dashOffset)
     ctx.strokeStyle = strokeStyle;
     ctx.lineWidth = lineWidth;
 
-    // Track line styles:
-    //   forecast = regular forecast dash
-    //   ex       = longer dash for EX / extratropical
-    //   short    = short dash for LOW (L) / REM (Z) — see getIntensityDashStyle()
-    //              in track-render.js, which is the ONLY producer of this value.
-    //   dot      = legacy alias kept for backward compatibility, same as 'short'.
-    // Keep boolean true compatible with the existing forecast callers.
-    //
-    // FIX (historical): getIntensityDashStyle() emits 'short' (not 'dot'), so this
-    // switch used to fall through 'short' into the generic truthy branch below and
-    // draw L/Z with the denser forecast-style dash [5,4] instead of the intended
-    // sparse short dash. Kept in sync with getCanvasDashArray() in track-render.js.
-    // k = hệ số độ dày polyline (Settings) / zoom: nét đứt co giãn cùng độ dày (khớp getCanvasDashArray).
     const k = (Number(appState.polyWidth) > 0 ? Number(appState.polyWidth) : 1) / appState.cameraZoom;
     if (dashStyle === 'dot' || dashStyle === 'short') {
         ctx.lineCap = 'round';
@@ -2651,7 +2505,7 @@ function drawLine(x1, y1, x2, y2, strokeStyle, lineWidth, dashStyle, dashOffset)
         ctx.lineCap = 'butt';
         ctx.setLineDash([10 * k, 7 * k]);
     } else if (dashStyle === 'forecast') {
-        ctx.setLineDash([]);   // đường dự báo: nét liền
+        ctx.setLineDash([]);
     } else if (dashStyle) {
         ctx.lineCap = 'butt';
         ctx.setLineDash([5 * k, 4 * k]);
@@ -2660,9 +2514,6 @@ function drawLine(x1, y1, x2, y2, strokeStyle, lineWidth, dashStyle, dashOffset)
         ctx.setLineDash([]);
     }
 
-    // Passing the cumulative distance travelled so far as a POSITIVE
-    // lineDashOffset (pha bắt đầu = quãng đường đã đi) keeps the dash pattern's phase continuous across separate
-    // stroke() calls, exactly as if they were one uninterrupted path.
     ctx.lineDashOffset = dashOffset !== undefined ? dashOffset : 0;
 
     ctx.stroke();
@@ -2676,8 +2527,6 @@ function requestRedraw() {
         isRedrawPending = true;
         requestAnimationFrame(() => {
             isRedrawPending = false;
-            // redrawScene nằm trong scene-render.js (nạp SAU editor.js): nếu 1 khung hình rơi vào giữa lúc các script
-            // đang nạp thì hàm chưa tồn tại -> hoãn tới khi trang nạp xong thay vì ném ReferenceError.
             if (typeof redrawScene !== 'function') { window.addEventListener('load', requestRedraw, { once: true }); return; }
             redrawScene();
         });
@@ -2700,8 +2549,6 @@ function getTrackSwathPaths(pointsList, mapW) {
         }
     } else { localPoints = pointsList; }
 
-    // Mỗi ngưỡng gió: hình 4 góc phần tư tại từng node + hình thang nối 2 node liền kề
-    // (dùng bán kính trung bình 4 góc cho phần nối).
     function createSwathPath(points, rqKey) {
         const path = new Path2D();
         let hasPath = false;
@@ -2760,7 +2607,6 @@ function getTrackSwathPaths(pointsList, mapW) {
 
 function drawPrebuiltSwaths(swaths) {
     if (!swaths || !swaths.levels) return;
-    // Vẽ ngưỡng thấp (ngoài cùng) trước, ngưỡng cao đè lên.
     for (const lv of swaths.levels) {
         ctx.save();
         ctx.globalAlpha = appState.windFieldOpacity;
@@ -2771,8 +2617,6 @@ function drawPrebuiltSwaths(swaths) {
     }
 }
 
-// ==================== Manual Storm Node Editor ====================
-// VMin của TD = 24 mph (cả vẽ tay lẫn import IBTrACS), lấy từ AppConfig.
 const TD_VMIN_KT = window.AppConfig.TD_VMIN_KT;
 const MANUAL_NODE_WIND_RANGES_KT = Object.freeze({
     LOW: [0, 33.999], TD: [TD_VMIN_KT, 33.999], SD: [TD_VMIN_KT, 33.999], TS: [34, 63], SS: [34, 63],
@@ -2794,18 +2638,11 @@ function nodeEditorPoints(track) {
 function nodeEditorCategory(p) { return String(p?.intensity || 'LOW').toUpperCase(); }
 function nodeEditorRange(cat) {
     const key = String(cat || 'LOW').toUpperCase();
-    // LOW and REM are non-escalating states and use the LOW v2 wind ceiling.
-    // EX is intentionally special: its wind is left unconstrained by the SS
-    // scale, matching the existing EX behavior.
     if (key === 'EX') return [0, Infinity];
-    // REM follows the same wind ceiling as LOW v2: it is a non-escalating
-    // remnant state and must stay below tropical-storm strength.
     if (key === 'REM') return MANUAL_NODE_WIND_RANGES_KT.LOW;
     if (Object.prototype.hasOwnProperty.call(MANUAL_NODE_WIND_RANGES_KT, key)) {
         return MANUAL_NODE_WIND_RANGES_KT[key];
     }
-    // Never fall back to the generated ceiling for a low-intensity node.
-    // That made LOW display the 345 km/h interpolation ceiling (~186 kt).
     return [0, 33.999];
 }
 
@@ -2840,15 +2677,11 @@ function nodeEditorPeakCandidates(points) {
         while (j < points.length && nodeEditorCategory(points[j]) === cat) j++;
         const len = j - i;
 
-        // A CAT5 node is always a possible peak. For CAT4 we only ask for
-        // confirmation when there is a run long enough to hide a peak.
         if (cat === 'CAT5') candidates.add(Math.floor((i + j - 1) / 2));
         else if (cat === 'CAT4' && len >= 2) candidates.add(Math.floor((i + j - 1) / 2));
         i = j;
     }
 
-    // If there is no explicit CAT4/CAT5 run, still surface the strongest
-    // existing high-intensity node as a possible peak when appropriate.
     if (!candidates.size && points.length >= 5) {
         const rank = { LOW:1, TD:2, TS:3, CAT1:4, CAT2:5, CAT3:6, CAT4:7, CAT5:8 };
         let best = -1, bestRank = -1;
@@ -2873,11 +2706,7 @@ function nodeEditorTimeValue(track, idx) {
     return new Date(ms).toISOString().slice(0,16);
 }
 
-// Nguồn best track thật (IBTrACS, JMA RSMC Tokyo, JTWC, NaTyphoon/ATCF): gió/áp/bán kính của các node này được coi là anchor thật
-// trong Node Editor (chỉ nội suy giữa chúng, không bịa đỉnh), giống track IBTrACS.
 function isRealBestTrackSource(src) {
-    // Mọi nguồn khác rỗng đều là neo (NHC, JMA, ...), trừ giá trị do app tự sinh / suy ra.
-    // MANUAL được xét riêng ở các chỗ gọi.
     return !!src && !/^(MANUAL|INTERPOLATED|GENERATED|ESTIMATED.*|.*_DERIVED)$/.test(src);
 }
 function isRealBestTrackImport(track) {
@@ -2893,8 +2722,7 @@ function nodeEditorIsAnchor(p, key) {
     if (key === 'pressureMb') return p.pressureSource === 'MANUAL' || isRealBestTrackSource(p.pressureSource);
     return false;
 }
-// ---- Bán kính gió 4 góc (p.rq[rqKey] = [NE,SE,SW,NW] pixel; p.rqSrc[rqKey][q] = nguồn) ----
-let nodeEditorWindLevel = 1; // chỉ số trong WindField.LEVELS đang hiện (mặc định 34kt)
+let nodeEditorWindLevel = 1;
 function nodeEditorRqAnchor(p, rqKey, q) {
     const s = p?.rqSrc?.[rqKey]?.[q];
     return (s === 'MANUAL' || isRealBestTrackSource(s)) && Number(p?.rq?.[rqKey]?.[q]) > 0;
@@ -2927,14 +2755,6 @@ function nodeEditorSmoothstep(t) {
     return t * t * (3 - 2 * t);
 }
 
-// FIX BUG: khi 1 đại lượng (gió/áp suất/bán kính) chỉ có ĐÚNG 1 anchor trên
-// toàn track, mọi node khác đều rơi vào nhánh "!left" hoặc "!right" của các
-// hàm nội suy bên dưới, và trước đây bị gán CỨNG y nguyên giá trị của anchor
-// đó — tức 1 giá trị nhập tay duy nhất bị spam ra toàn bộ track (xem báo cáo:
-// nhập 1 bán kính ở 1 node rồi bấm nội suy → cả track thành giá trị đó).
-// Sửa: với đúng 1 anchor, giảm dần ảnh hưởng của nó theo khoảng cách (số
-// node) tới `target` — 1 baseline hợp lý riêng cho từng node — thay vì giữ
-// nguyên 1 hằng số áp đặt cho cả cơn bão.
 function nodeEditorDecaySingleAnchor(anchorValue, target, index, anchorIndex, halfLifeSteps = 4) {
     const distance = Math.abs(index - anchorIndex);
     const weight = Math.pow(0.5, distance / Math.max(1, halfLifeSteps));
@@ -2949,8 +2769,6 @@ function nodeEditorCatPenaltyTarget(cat, fallback) {
 }
 
 function nodeEditorRoundWind(value) {
-    // Giữ 2 chữ số thập phân (thay vì làm tròn về số nguyên) để việc quy đổi
-    // qua lại giữa kt/kph/mph không bị lệch khi hiển thị (làm tròn 1 chữ số).
     return Number.isFinite(Number(value)) ? Math.round(Number(value) * 100) / 100 : value;
 }
 
@@ -2966,9 +2784,6 @@ function nodeEditorPointTimeMs(p, index, points) {
     return base + index * ((appState.hoursPerTrackSegment || 6) * 3600000);
 }
 
-// Hai đầu track thiếu anchor (VD import bị thiếu ở cuối / ở đầu): thay vì giữ PHẲNG
-// giá trị anchor gần nhất, gió giảm dần khi tan / tăng dần khi hình thành (áp suất
-// ngược lại), theo cường độ node đầu/cuối — xem AppConfig.computeEdgeFill().
 let nodeEditorEdgeSeed = 'storm';
 function nodeEditorEdgeFill(points, anchors, index, key, kind) {
     if (!window.AppConfig || !AppConfig.computeEdgeFill) return null;
@@ -2978,11 +2793,6 @@ function nodeEditorEdgeFill(points, anchors, index, key, kind) {
     return Number.isFinite(v) ? v : null;
 }
 
-// Giá trị nội suy THÔ (chưa bị kẹp theo dải Category) tại node `index`.
-// Tách riêng để bước "remap theo dải Category" (nodeEditorRemapRunsIntoBands) dùng được:
-// trước đây hàm nội suy kẹp (clamp) luôn từng node vào dải của Category của nó, nên mọi node
-// mà đường cong anchor-anchor đi ra ngoài dải (VD đoạn TD nằm giữa 2 anchor L = 10 kt) đều
-// bị dính CỨNG vào cận dưới/cận trên (20.86 kt) -> cả đoạn phẳng lì, không tăng/giảm gì cả.
 function nodeEditorRawInterpolatedValue(points, index, key) {
     const anchors = nodeEditorManualAnchors(points, key);
     if (!anchors.length) return null;
@@ -2994,8 +2804,6 @@ function nodeEditorRawInterpolatedValue(points, index, key) {
     }
 
     if (anchors.length < 2) {
-        // Chỉ 1 anchor cho cả track: hội tụ về trung tâm dải Category của
-        // NODE ĐÍCH (không phải anchor) thay vì flatline nguyên giá trị anchor.
         const only = anchors[0];
         const cat = nodeEditorCategory(points[index]);
         const [lo, hi] = nodeEditorRange(cat);
@@ -3026,22 +2834,11 @@ function nodeEditorClampWindToCat(points, index, value, capGenerated) {
     return Math.max(lo, Math.min(finiteHi, value));
 }
 
-// Remap theo dải Category — thay cho "kẹp từng node" (gây đoạn phẳng).
-// `raw[i]` = đường cong anchor-anchor chưa kẹp (anchor thì là giá trị thật);
-// `isAnchor(i)` = node cố định; `bandOf(point)` = [lo, hi] hợp lệ của node đó.
-// Mỗi đoạn liên tiếp các node KHÔNG phải anchor cùng Category:
-//  - nếu cả đoạn nằm trong dải -> giữ nguyên đường thô (không đổi gì so với trước);
-//  - nếu có node ra ngoài dải -> dựng lại đoạn đó bằng 1 đường mượt TRONG dải:
-//      · 2 đầu = giá trị của node liền kề (kẹp vào dải) -> nối liền mạch với đoạn trước/sau;
-//      · nếu 2 đầu gần ngang nhau (VD TD nằm giữa 2 anchor L) thì có 1 "bướng" (sin) hướng
-//        vào giữa dải -> TD tăng rồi giảm đều, không kẹt ở cận;
-//      · nếu 2 đầu chênh nhau (VD L -> TD -> TS) thì dốc đều từ đầu này sang đầu kia.
-// `tag` + `seed` cho biên độ bướng tất định (bấm lại nhiều lần ra cùng kết quả).
 function nodeEditorRemapRunsIntoBands(points, raw, isAnchor, bandOf, seed, tag, maxBulge) {
     const n = points.length;
     const out = raw.slice();
     const clampTo = (band, v) => Math.max(band[0], Math.min(band[1], v));
-    const ease = (s) => s + 0.5 * (nodeEditorSmoothstep(s) - s);   // nửa tuyến tính nửa smoothstep: đầu mút KHÔNG có đạo hàm 0 -> không tạo bậc thang
+    const ease = (s) => s + 0.5 * (nodeEditorSmoothstep(s) - s);
     let i = 0;
     while (i < n) {
         if (isAnchor(i) || !Number.isFinite(raw[i])) { i++; continue; }
@@ -3062,7 +2859,6 @@ function nodeEditorRemapRunsIntoBands(points, raw, isAnchor, bandOf, seed, tag, 
             const center = (lo + hi) / 2;
             const dir = center >= (a + b) / 2 ? 1 : -1;
             const noise = nodeEditorDeterministicNoise(i, `${seed}:${tag}:bulge`);
-            // chỉ làm bướng khi 2 đầu gần ngang nhau (đoạn "mọc lên" hoặc "lõm xuống" giữa 2 bên cùng 1 phía)
             const flat = Math.abs(b - a) < 0.35 * (hi - lo);
             const amp = flat ? Math.min(maxBulge, (hi - lo) * (0.30 + 0.25 * noise)) : 0;
             for (let k = i; k <= j; k++) {
@@ -3078,16 +2874,9 @@ function nodeEditorRemapRunsIntoBands(points, raw, isAnchor, bandOf, seed, tag, 
     return out;
 }
 
-// Chuyển đổi bán kính vùng gió 4 góc giữa hải lý (nm, đơn vị hiển thị trong
-// Node Editor — cùng chuẩn với USA_R34/USA_R64 của IBTrACS) và pixel "thế giới"
-// (đơn vị lưu thật trong p.rq, độc lập với zoom/pan hiện tại của canvas —
-// xem nmToPixels() tương ứng trong ibtracs.js, công thức giữ đồng bộ với ở đây).
 function nodeEditorPxToNm(px, lat) {
     const v = Number(px);
     if (!Number.isFinite(v) || v <= 0 || !isBgLoaded || !bgImage.width) return 0;
-    // Equirectangular: 1 nm = 1/60 độ vĩ độ = bgImage.height/180/60 px ở MỌI vĩ độ
-    // (trục dọc không co giãn theo vĩ độ) -> không cần cosLat. `lat` giữ lại cho
-    // tương thích chỗ gọi.
     const pxPerDegLat = bgImage.height / 180;
     return v * 60 / pxPerDegLat;
 }
@@ -3098,9 +2887,6 @@ function nodeEditorNmToPx(nm, lat) {
     return v / 60 * pxPerDegLat;
 }
 
-// Nội suy bán kính gió 4 góc giữa các node "anchor", riêng từng ngưỡng × từng góc phần tư.
-// Node có gió dưới ngưỡng luôn có bán kính 0 (kể cả khi đã nhập) và không làm anchor.
-// Nội suy ở đơn vị hải lý (bất biến theo vĩ độ) rồi mới đổi ra px theo từng node đích.
 function nodeEditorInterpolateRadii(track) {
     const points = nodeEditorPoints(track);
     if (!points.length) return;
@@ -3122,7 +2908,6 @@ function nodeEditorInterpolateRadii(track) {
                 if (!nodeEditorRqAllowed(points[i], level)) continue;
                 let vNm;
                 if (anchorsNm.length < 2) {
-                    // 1 lần đo duy nhất: giảm dần về 0 theo khoảng cách, không spam ra cả track.
                     const only = anchorsNm[0];
                     vNm = nodeEditorDecaySingleAnchor(only.v, 0, i, only.i, 3);
                 } else {
@@ -3177,13 +2962,6 @@ function nodeEditorStormSeed(track) {
 }
 
 function nodeEditorNormalizeCategoryFromWind(points) {
-    // Intensity is a HARD NODE CONSTRAINT in the manual editor.  Never let
-    // recalculation turn an existing TS node into CAT1 (or any other CAT)
-    // merely because an interpolated wind crosses a threshold.  CAT changes
-    // happen only when the user explicitly changes the node's Category.
-    //
-    // LOW / REM (displayed as X in the legacy map legend) / EX are likewise
-    // preserved. EX is special because it is outside the SS intensity ladder.
     return;
 }
 
@@ -3201,7 +2979,6 @@ function nodeEditorApplyCategoryConstraints(points) {
 }
 
 function nodeEditorFormatWindNumber(n) {
-    // Làm tròn tới 1 chữ số thập phân, bỏ ".0" thừa (64 thay vì 64.0)
     const r = Math.round(n * 10) / 10;
     return Number.isInteger(r) ? String(r) : r.toFixed(1);
 }
@@ -3229,14 +3006,6 @@ function nodeEditorInputWindToKt(displayValue) {
     return nodeEditorRoundWind(kt);
 }
 
-// Không có node nào được nhập tay / import (0 anchor): không có gì để nội
-// suy GIỮA các mốc cả. Trước đây bấm nút trong trường hợp này không làm gì
-// (return sớm). Theo yêu cầu: thay vì im lặng, tự sinh 1 đường cong gió MỚI
-// HOÀN TOÀN — ngẫu nhiên nhưng có seed theo track (bấm lại nhiều lần cho
-// cùng 1 track ra cùng kết quả, không nhảy loạn mỗi lần bấm), và vẫn tôn
-// trọng dải Category mà người dùng đã chọn sẵn cho từng node ở cột "Cat"
-// (mỗi node có thể khác Category nhau), rồi làm mượt qua vài lượt trung bình
-// trượt để tránh răng cưa phi vật lý giữa các node liền kề.
 function nodeEditorGenerateFreshWindCurve(points, seed) {
     const n = points.length;
     if (!n) return;
@@ -3250,9 +3019,6 @@ function nodeEditorGenerateFreshWindCurve(points, seed) {
         points[i].windSource = 'GENERATED';
     }
 
-    // Làm mượt 2 lượt bằng trung bình trượt 3 điểm; mỗi lượt phải re-clamp
-    // lại về đúng dải Category riêng của từng node (không thể làm mượt xong
-    // bỏ mặc, vì node liền kề có thể thuộc Category khác nhau).
     for (let pass = 0; pass < 2; pass++) {
         const prev = points.map(p => Number(p.windKt));
         for (let i = 0; i < n; i++) {
@@ -3268,11 +3034,6 @@ function nodeEditorGenerateFreshWindCurve(points, seed) {
     for (const p of points) p.windGeneratedKph = p.windKt * 1.852;
 }
 
-// Gió: nhiều node liên tiếp ra CÙNG 1 giá trị (giữa 2 anchor bằng nhau, đoạn đầu/cuối track,
-// đỉnh bị kẹp cận dải Category...). Hàm này tìm các "bậc phẳng" (>= 3 node chênh nhau < EPS kt) và
-// với các node KHÔNG phải anchor trong đó thì thêm 1 gợn mượt tất định (sin, 2 đầu = 0 để nối liền
-// với anchor) + nhiễu mượt nhỏ, luôn nằm TRONG dải Category của từng node (Category không đổi),
-// rồi ép khoảng cách tối thiểu giữa 2 node liền kề để hiển thị (1 chữ số thập phân) không còn trùng.
 function nodeEditorBreakWindPlateaus(points, seed) {
     const n = points.length;
     if (n < 3) return;
@@ -3321,10 +3082,9 @@ function nodeEditorBreakWindPlateaus(points, seed) {
         }
         i = j + 1;
     }
-    // Khoảng cách tối thiểu giữa 2 node liền kề (chỉ chỉnh node không phải anchor).
     for (let t = 1; t < n; t++) {
         if (fixed[t] || !Number.isFinite(out[t]) || !Number.isFinite(out[t - 1])) continue;
-        if (Math.abs(out[t] - w[t]) < 1e-9 && Math.abs(w[t] - w[t - 1]) >= EPS) continue; // không thuộc bậc phẳng
+        if (Math.abs(out[t] - w[t]) < 1e-9 && Math.abs(w[t] - w[t - 1]) >= EPS) continue;
         if (Math.abs(out[t] - out[t - 1]) < MIN_STEP) {
             let sg = out[t] - out[t - 1] >= 0 ? 1 : -1;
             if (out[t] === out[t - 1]) sg = nodeEditorDeterministicNoise(t, `${seed}:wind-step`) >= 0.5 ? 1 : -1;
@@ -3341,14 +3101,6 @@ function nodeEditorBreakWindPlateaus(points, seed) {
     }
 }
 
-// Giới hạn BƯỚC NHẢY gió giữa 2 node liền kề (chỉ node KHÔNG phải anchor mới bị chỉnh).
-// Lỗi cũ: bước "đỉnh" (ESTIMATED_PEAK) đặt CAT5 = 137 + 49*(0.18..0.40) ~ 146-157 kt bất kể
-// node bên cạnh, còn node CAT4 liền kề chỉ bị kéo 18% -> 128 kt (anchor) nhảy thẳng lên ~156 kt
-// trong 1 bước; tương tự đoạn CAT3 110 -> CAT4 136 (đỉnh CAT4 bị localBase kéo lên cận trên dải).
-// Cách làm: lặp (Gauss-Seidel) -> mỗi node tự do chỉ được lệch tối đa D so với 2 láng giềng
-// (D = NODE_EDITOR_MAX_WIND_STEP_KT_PER_6H theo khoảng thời gian thật giữa 2 node). Dải Category
-// luôn thắng: nếu dải ép buộc bước lớn hơn D (VD CAT2 -> CAT5 liền kề) thì chọn giá trị trong dải
-// gần cửa sổ cho phép nhất (bước tối thiểu có thể), không đổi Category. Anchor không bao giờ bị đụng.
 const NODE_EDITOR_MAX_WIND_STEP_KT_PER_6H = 10;
 function nodeEditorLimitWindSteps(points, maxStepPer6h = NODE_EDITOR_MAX_WIND_STEP_KT_PER_6H) {
     const n = points.length;
@@ -3360,7 +3112,6 @@ function nodeEditorLimitWindSteps(points, maxStepPer6h = NODE_EDITOR_MAX_WIND_ST
         const [lo, hi] = nodeEditorRange(nodeEditorCategory(points[i]));
         return [lo, Number.isFinite(hi) ? Math.min(hi, MAX_GENERATED_WIND_KT) : MAX_GENERATED_WIND_KT];
     };
-    // D[i] = bước tối đa giữa node i và i+1 (theo giờ thật, sàn 2.5 kt)
     const D = new Array(n - 1).fill(maxStepPer6h);
     for (let i = 0; i + 1 < n; i++) {
         const dh = (nodeEditorPointTimeMs(points[i + 1], i + 1, points) - nodeEditorPointTimeMs(points[i], i, points)) / 3600000;
@@ -3400,18 +3151,8 @@ function nodeEditorGenerateWinds(track) {
         return;
     }
 
-    // Track nhập từ IBTrACS đã có anchor thật (windSource==='IBTRACS') làm
-    // "sự thật". Bước "estimated peak" bên dưới vốn để hỗ trợ vẽ tay (bịa
-    // 1 đỉnh gió hợp lý cho user xác nhận) — áp dụng nó lên track lịch sử sẽ
-    // ghi đè các node còn thiếu dữ liệu bằng số bịa ngẫu nhiên (có seed),
-    // tạo ra kiểu răng cưa CAT4/CAT5 xen kẽ dù dữ liệu gốc tăng/giảm đều.
-    // Với track IBTrACS: chỉ nội suy mượt giữa 2 anchor thật, không bịa đỉnh.
     const isIbtracs = isRealBestTrackImport(track);
 
-    // First pass: a smooth, piecewise curve through the user's anchors.
-    // Đường thô (chưa kẹp) -> remap từng đoạn Category vào dải của nó (xem
-    // nodeEditorRemapRunsIntoBands) thay vì kẹp từng node: tránh cả đoạn TD / TS ... dính cứng
-    // ở 1 giá trị khi anchor 2 bên nằm ngoài dải Category của đoạn đó.
     const windSeed = nodeEditorStormSeed(track);
     const rawWind = points.map((p, i) => pIsWindAnchor(p) ? Number(p.windKt)
         : nodeEditorRawInterpolatedValue(points, i, 'windKt'));
@@ -3431,10 +3172,6 @@ function nodeEditorGenerateWinds(track) {
 
     nodeEditorNormalizeCategoryFromWind(points);
 
-    // Second pass: high-intensity runs get a deterministic, bounded peak.
-    // Manual values remain untouched, even if the user deliberately entered
-    // a value above the generated 345 km/h ceiling.
-    // Skipped entirely for IBTrACS imports — see comment above.
     const peaks = isIbtracs ? new Set() : nodeEditorPeakCandidates(points);
     const seed = nodeEditorStormSeed(track);
     for (const center of peaks) {
@@ -3460,8 +3197,6 @@ function nodeEditorGenerateWinds(track) {
         points[center].windSource = 'ESTIMATED_PEAK';
         points[center].windGeneratedKph = peak * 1.852;
 
-        // Shape the approach/decay gently around the peak without touching
-        // manual anchors. This prevents a long CAT5 run from becoming flat.
         for (let k = left; k <= right; k++) {
             if (k === center || pIsWindAnchor(points[k])) continue;
             const distance = Math.abs(k - center);
@@ -3482,21 +3217,8 @@ function nodeEditorGenerateWinds(track) {
     nodeEditorBreakWindPlateaus(points, seed);
     nodeEditorLimitWindSteps(points);
 
-    // Category is a hard constraint.  Recalculation may change generated
-    // WIND values to fit the existing category, but it must never rewrite
-    // the category from the resulting wind.  This is what lets a TS track
-    // remain TS even when interpolation would otherwise cross 64 kt.
-    // Existing CAT4/CAT5 nodes therefore remain explicit peak constraints,
-    // while LOW / REM(X) / EX remain non-escalating states.
 }
 
-// Pressure is deliberately NOT derived from wind with a single formula.
-// Real tropical cyclones can have different wind/pressure relationships, and
-// maximum wind and minimum pressure do not have to occur at the same node.
-// Missing pressure is therefore estimated with a soft, deterministic prior
-// from the node's explicit intensity/category plus the surrounding pressure
-// anchors. The result is stable between recalculations, but not artificially
-// locked to a linear wind->pressure conversion.
 const NODE_PRESSURE_PRIOR_HPA = Object.freeze({
     LOW:  [1004, 1016],
     TD:   [1000, 1011],
@@ -3520,9 +3242,6 @@ function nodeEditorPressurePrior(cat) {
 function nodeEditorPressureAnchorBaseline(points, index, anchors) {
     if (!anchors.length) return null;
     if (anchors.length < 2) {
-        // Cùng lỗi flatline như gió/bán kính ở trên: 1 mốc áp suất duy nhất
-        // không nên áp đặt y nguyên cho toàn bộ track. Hội tụ về mức áp suất
-        // "prior" của Category từng node theo khoảng cách tới mốc đó.
         const only = anchors[0];
         const cat = nodeEditorCategory(points[index]);
         const [priorLo, priorHi] = nodeEditorPressurePrior(cat);
@@ -3548,8 +3267,6 @@ function nodeEditorPressureAnchorBaseline(points, index, anchors) {
     return left.v + (right.v - left.v) * nodeEditorSmoothstep(t);
 }
 
-// Nhiễu áp suất MƯỢT theo chỉ số node (nội suy giữa các mốc ngẫu nhiên cách nhau ~3 node)
-// thay cho nhiễu độc lập từng node -> đường áp suất không còn răng cưa 1005 / 1005.5 / 1002 / 1003.
 function nodeEditorSmoothNoise(index, seedText, step = 3) {
     const k = Math.floor(index / step);
     const f = (index - k * step) / step;
@@ -3558,31 +3275,20 @@ function nodeEditorSmoothNoise(index, seedText, step = 3) {
     return a + (b - a) * nodeEditorSmoothstep(f);
 }
 
-// Gió / áp suất phải NGƯỢC chiều nhau giữa 2 node liền kề: gió tăng -> áp giảm, gió giảm -> áp tăng.
-// Áp suất ở dưới được dựng theo thời gian + dải prior của Category, không nhìn gió node kế bên nên
-// có thể ra kiểu TS 45 kt / 998 -> TS 52 kt / 1001. Bước này chỉ sửa node KHÔNG phải anchor
-// (anchor nhập tay giữ nguyên).
-// Cách làm: mỗi node có 1 khoảng cho phép [lo, hi]; lan truyền ràng buộc "ngược chiều" từ 2 phía
-// (trái->phải rồi phải->trái) để khoảng của mọi node đều khả thi với láng giềng, rồi chọn giá trị
-// gần giá trị cũ nhất từ trái sang phải. Ràng buộc nào làm khoảng rỗng (vd 2 anchor tự mâu thuẫn
-// nhau) thì bỏ qua ràng buộc đó, không ép.
 function nodeEditorEnforceWindPressureCoherence(points) {
     const n = points.length;
     const w = points.map(p => Number(p?.windKt)), pr = points.map(p => Number(p?.pressureMb));
     const fixed = points.map(p => pIsPressureAnchor(p));
     if (n < 2 || pr.every(v => !Number.isFinite(v))) return;
     const orig = pr.slice();
-    // dir[i] = hướng ràng buộc giữa node i và i+1: +1 gió tăng (áp phải giảm), -1 gió giảm (áp phải tăng), 0 không ép
     const dir = new Array(n).fill(0), need = new Array(n).fill(0);
     for (let i = 0; i + 1 < n; i++) {
         if (!Number.isFinite(w[i]) || !Number.isFinite(w[i + 1]) || !Number.isFinite(pr[i]) || !Number.isFinite(pr[i + 1])) continue;
         const dW = w[i + 1] - w[i];
-        if (Math.abs(dW) < 1) continue;                          // gió gần như ngang: không ép
+        if (Math.abs(dW) < 1) continue;
         dir[i] = dW > 0 ? 1 : -1;
         need[i] = Math.min(6, Math.max(0.4, Math.abs(dW) * 0.12));
     }
-    // Khoảng cơ sở: node nằm giữa 2 anchor áp suất thì chỉ được dịch trong [min, max] của 2 anchor
-    // (mở rộng để chứa giá trị hiện có của chính nó), giữ quy tắc cũ "CAT1 972 ... 968 không vọt ra 987-989".
     const lo = new Array(n).fill(-Infinity), hi = new Array(n).fill(Infinity);
     const nextAnchor = new Array(n).fill(-1);
     for (let i = n - 1, nx = -1; i >= 0; i--) { if (fixed[i]) nx = i; nextAnchor[i] = nx; }
@@ -3597,24 +3303,23 @@ function nodeEditorEnforceWindPressureCoherence(points) {
     const tighten = (i, nlo, nhi) => {
         if (fixed[i]) return false;
         const L = Math.max(lo[i], nlo), H = Math.min(hi[i], nhi);
-        if (L > H + 1e-9) return false;                          // sẽ rỗng -> bỏ ràng buộc này
+        if (L > H + 1e-9) return false;
         const ch = L !== lo[i] || H !== hi[i]; lo[i] = L; hi[i] = H; return ch;
     };
     for (let it = 0; it < 6; it++) {
         let ch = false;
-        for (let i = 0; i + 1 < n; i++) {                        // trái -> phải
+        for (let i = 0; i + 1 < n; i++) {
             if (!dir[i]) continue;
             if (dir[i] > 0) ch = tighten(i + 1, -Infinity, hi[i] - need[i]) || ch;
             else ch = tighten(i + 1, lo[i] + need[i], Infinity) || ch;
         }
-        for (let i = n - 2; i >= 0; i--) {                       // phải -> trái
+        for (let i = n - 2; i >= 0; i--) {
             if (!dir[i]) continue;
             if (dir[i] > 0) ch = tighten(i, lo[i + 1] + need[i], Infinity) || ch;
             else ch = tighten(i, -Infinity, hi[i + 1] - need[i]) || ch;
         }
         if (!ch) break;
     }
-    // Chọn giá trị gần giá trị cũ nhất, từ trái sang phải, thoả ràng buộc với node đứng trước.
     const out = pr.slice();
     for (let i = 0; i < n; i++) {
         if (fixed[i] || !Number.isFinite(out[i])) continue;
@@ -3633,10 +3338,6 @@ function nodeEditorEnforceWindPressureCoherence(points) {
     }
 }
 
-// Tham chiếu gió -> áp suất (dạng bảng Dvorak). CHỈ dùng làm "hình dạng" đường cong: độ lệch so với bảng
-// được hiệu chỉnh theo chính các anchor áp suất của người dùng (xem nodeEditorWprResidualAt), nên anchor
-// nhập tay vẫn giữ nguyên và mỗi bão vẫn có quan hệ gió/áp riêng, nhưng node nội suy không còn
-// bị áp suất "cao" so với gió.
 const NODE_WPR_TABLE = Object.freeze([
     [20, 1010], [25, 1008], [30, 1004], [35, 1000], [45, 996], [55, 991], [65, 984], [77, 976],
     [90, 966], [102, 954], [115, 941], [127, 927], [140, 914], [155, 898], [170, 879], [185, 860]
@@ -3656,7 +3357,6 @@ function nodeEditorWprPressure(windKt) {
     }
     return last[1];
 }
-// Độ lệch (anchor áp suất - bảng WPR theo gió tại node đó), nội suy theo thời gian giữa các anchor.
 function nodeEditorWprResidualAt(points, index, anchors) {
     const res = [];
     for (const a of anchors) {
@@ -3683,8 +3383,6 @@ function nodeEditorGeneratePressure(track) {
     nodeEditorEdgeSeed = track?.sid || track?.name || 'storm';
 
     const seed = nodeEditorStormSeed(track);
-    // Đường áp suất thô qua các anchor, rồi remap từng đoạn Category vào dải "prior" của nó
-    // (thay cho kẹp từng node ở cuối -> đoạn TD nằm giữa 2 anchor ngoài dải bị dính cứng 1011 / 1000).
     const rawPressure = points.map((p, i) => pIsPressureAnchor(p) ? Number(p.pressureMb)
         : nodeEditorPressureAnchorBaseline(points, i, anchors));
     const pressureBand = (p) => nodeEditorPressurePrior(nodeEditorCategory(p));
@@ -3694,11 +3392,6 @@ function nodeEditorGeneratePressure(track) {
         CAT3: 6, CAT4: 7, CAT5: 8, REM: 1, EX: 0
     };
 
-    // Find the nearest pressure anchors around a missing node.  Their pressure
-    // values remain the backbone of the estimate; category is only allowed to
-    // bend that curve locally.  This is important for tracks such as
-    // CAT2 -> CAT3 -> CAT2: the CAT3 node should form a pressure trough instead
-    // of producing the physically backwards CAT2/967 -> CAT3/971 -> CAT2/983.
     function pressureAnchorPair(index) {
         let left = null, right = null;
         for (const a of anchors) {
@@ -3745,10 +3438,6 @@ function nodeEditorGeneratePressure(track) {
 
         const pair = pressureAnchorPair(i);
 
-        // Node nằm giữa 2 mốc áp suất CÙNG Category với nó (vd CAT1 972 ... CAT1 968):
-        // chính 2 mốc đó là bằng chứng Category này có áp suất như vậy, nên dải "prior"
-        // KHÔNG được kéo/kẹp đoạn giữa (lỗi cũ: 972 -> 987 -> 989 -> 968 dù gió tăng đều).
-        // Áp suất đi theo tiến trình của gió giữa 2 mốc (gió tăng -> áp giảm), không bướng, không kẹp prior.
         if (pair.left && pair.right
             && nodeEditorCategory(points[pair.left.i]) === cat
             && nodeEditorCategory(points[pair.right.i]) === cat) {
@@ -3766,7 +3455,6 @@ function nodeEditorGeneratePressure(track) {
             }
         }
 
-        // Node đã có gió: áp suất = bảng WPR(gió) + độ lệch nội suy từ các anchor áp suất (+ nhiễu mượt ±1 hPa).
         {
             const wref = nodeEditorWprPressure(points[i]?.windKt);
             if (wref != null) {
@@ -3779,21 +3467,15 @@ function nodeEditorGeneratePressure(track) {
         }
         const shape = localCategoryShape(i, pair);
 
-        // The category prior is intentionally weak.  It provides plausibility,
-        // but it must not drag the estimate away from real pressure anchors.
         const priorWeight = ({
             LOW: 0.08, TD: 0.10, SD: 0.10, TS: 0.14, SS: 0.14, CAT1: 0.17, CAT2: 0.20,
             CAT3: 0.22, CAT4: 0.24, CAT5: 0.26, REM: 0.08, EX: 0.06
         })[cat] ?? 0.10;
 
         const noise = nodeEditorSmoothNoise(i, `${seed}:pressure`);
-        const jitter = (noise - 0.5) * 2 * 1.2; // deterministic, mượt, ±1.2 hPa
+        const jitter = (noise - 0.5) * 2 * 1.2;
         let estimate = baseline * (1 - priorWeight) + priorCenter * priorWeight + jitter;
 
-        // Category is allowed to create a *local* pressure trough/crest when
-        // the category itself is a local peak/valley.  This does not claim a
-        // universal wind-pressure law; it simply keeps the two displayed curves
-        // directionally coherent when the user explicitly set the category.
         if (pair.left && pair.right) {
             const localSpan = Math.abs(pair.right.v - pair.left.v);
             const shapeStrength = Math.max(0, Math.min(1, Math.abs(shape.deviation) / 2));
@@ -3802,10 +3484,6 @@ function nodeEditorGeneratePressure(track) {
             else if (shape.valley && shape.deviation < 0) estimate += bend;
         }
 
-        // If a missing node is explicitly stronger than both neighbouring
-        // pressure anchors' categories, it must not end up with a pressure
-        // higher than the weaker/less intense side simply because the linear
-        // anchor curve happened to slope upward.  Give it a small, local trough.
         if (pair.left && pair.right && shape.peak) {
             const anchorMin = Math.min(pair.left.v, pair.right.v);
             const maxPeakLift = Math.min(8, 2 + Math.max(0, shape.current - Math.max(shape.left, shape.right)) * 2);
@@ -3816,11 +3494,8 @@ function nodeEditorGeneratePressure(track) {
             if (estimate <= anchorMax) estimate = anchorMax + maxValleyLift;
         }
 
-        // Keep the generated value inside a soft category envelope.  This is a
-        // plausibility guard, not a claim that category uniquely determines pressure.
         estimate = Math.max(priorLo, Math.min(priorHi, estimate));
 
-        // Limit abrupt jumps against immediately available pressure values.
         const neighbours = [];
         if (i > 0 && Number.isFinite(Number(points[i - 1]?.pressureMb))) neighbours.push(Number(points[i - 1].pressureMb));
         if (i + 1 < points.length && Number.isFinite(Number(points[i + 1]?.pressureMb))) neighbours.push(Number(points[i + 1].pressureMb));
@@ -3841,8 +3516,6 @@ function nodeEditorSyncStormMeta(track) {
     const winds = points.map(p => Number(p?.windKt)).filter(Number.isFinite);
     const pressures = points.map(p => Number(p?.pressureMb)).filter(Number.isFinite);
     if (!track.stormMeta) track.stormMeta = {};
-    // Giữ 2 chữ số thập phân (như windKt của từng điểm) — làm tròn về kt nguyên rồi đổi sang kph
-    // sẽ lệch (vd 64 kph = 34.56 kt -> 35 kt -> hiện 65 kph).
     track.stormMeta.vmaxKt = winds.length ? nodeEditorRoundWind(Math.max(...winds)) : null;
     track.stormMeta.pminMb = pressures.length ? Math.round(Math.min(...pressures)) : null;
 }
@@ -3858,12 +3531,6 @@ function nodeEditorValidate(track) {
     const missingPeaks = isIbtracs ? [] : [...peaks].filter(i => !Number.isFinite(Number(points[i]?.windKt)));
     const invalid = points.map((p, i) => ({ p, i }))
         .filter(o => {
-            // Real IBTrACS observations can legitimately carry a WMO/USA wind
-            // value that does not numerically sit inside the category supplied
-            // by USA_SSHS.  Do not reject the imported observation for that
-            // cross-agency difference.  Once the user edits its category or
-            // wind, categorySource becomes MANUAL and the normal hard
-            // constraint applies again.
             if (isRealBestTrackSource(o.p?.windSource) && o.p?.categorySource !== 'MANUAL') return false;
             return pIsWindAnchor(o.p) && !nodeEditorValidWindForCat(nodeEditorCategory(o.p), o.p.windKt);
         });
@@ -3879,8 +3546,6 @@ function openNodeEditor(idx) {
     const track = appState.tracksList[idx];
     if (!track) return;
     nodeEditorTrackIndex = idx;
-    // Edit a deep draft, not the live track. This makes the modal transactional:
-    // X / Close discards changes; Save changes is the only commit point.
     nodeEditorDraft = JSON.parse(JSON.stringify(track));
     const logModal = document.getElementById('logModal');
     nodeEditorReturnToLog = !!logModal && getComputedStyle(logModal).display !== 'none';
@@ -3912,8 +3577,6 @@ document.getElementById('btnCloseNodeEditorWarning')?.addEventListener('click', 
 function nodeEditorEscAttr(v) {
     return String(v ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
 }
-// Giá trị đang được kế thừa tại điểm i (hiện làm placeholder): lấy từ các điểm phía
-// trước; nếu chưa điểm nào đặt thì dùng mặc định của track.
 function nodeEditorInheritedOv(track, points, i, field) {
     const prev = resolveStormNameFields(points, i - 1);
     let v = prev[field];
@@ -3987,7 +3650,6 @@ ${rqCells}
             if((key==='nameOv'||key==='pagasaOv') && raw!=='' && raw!=='-') raw=normalizeStormName(raw);
             if(key==='nchmfOv' && raw!=='' && raw!=='-') raw=normalizeNchmfName(raw);
             if(key==='tdNumOv' && raw!=='' && raw!=='-'){
-                // Số -> số nguyên dương; chữ -> giữ chữ (in hoa), không hậu tố basin.
                 if(/^\d+$/.test(raw)){ const n=Math.floor(Number(raw)); raw=n>0?String(n):''; }
                 else raw=raw.toLocaleUpperCase('vi-VN');
             }
@@ -3996,7 +3658,6 @@ ${rqCells}
             if(typeof requestRedraw==='function') requestRedraw();
         }));
     });
-    // Tên phụ tuỳ biến theo từng node (Settings > Extra Names): p.xnOv[id]; rỗng = kế thừa, '-' = ẩn từ node này.
     table.querySelectorAll('.node-xn-ov').forEach(input=>input.addEventListener('change',e=>{
         const i=Number(e.target.dataset.node), p=points[i], id=e.target.dataset.xid, raw=e.target.value.trim();
         if(raw===''){ if(p.xnOv){ delete p.xnOv[id]; if(!Object.keys(p.xnOv).length) delete p.xnOv; } }
@@ -4008,8 +3669,6 @@ ${rqCells}
         const i=Number(e.target.dataset.node), raw=e.target.value.trim();
         const ms=Date.parse(raw+(raw.length===16?':00':'')+'Z');
         if(raw===''||!Number.isFinite(ms)){ renderNodeEditor(); return; }
-        // Chốt mốc giờ hiện tại của MỌI node trước (node nào chưa có timeMs sẽ bị trôi theo
-        // công thức index*bước nếu chỉ sửa 1 node), rồi mới đổi node này.
         const times=points.map((pt,k)=>nodeEditorPointTimeMs(pt,k,points));
         points.forEach((pt,k)=>{ if(!Number.isFinite(pt.timeMs)) pt.timeMs=times[k]; });
         points[i].timeMs=ms;
@@ -4031,13 +3690,7 @@ ${rqCells}
         const i=Number(e.target.dataset.node), p=points[i], cat=e.target.value;
         if (isManualDrawnTrack(track) && i<MANUAL_START_LOW_COUNT) { p.intensity='LOW'; renderNodeEditor(); return; }
         p.intensity=cat; p.categorySource='MANUAL';
-        // Keep the imported wind intact when the user changes category;
-        // validation will flag the mismatch until the user also adjusts the
-        // wind.  Never silently delete imported observations.
         renderNodeEditor();
-        // The category dropdown lives in the modal table only — without an
-        // explicit redraw, the main map polyline/icon keeps the color of the
-        // OLD category until some unrelated repaint happens (e.g. panning).
         requestRedraw();
     }));
     table.querySelectorAll('.node-status-input').forEach(input=>input.addEventListener('change',e=>{
@@ -4048,7 +3701,7 @@ ${rqCells}
     }));
     table.querySelectorAll('.node-iconscale-input').forEach(input=>input.addEventListener('change',e=>{
         const i=Number(e.target.dataset.node), p=points[i], raw=e.target.value.trim(), v=Number(raw);
-        if(raw===''||!Number.isFinite(v)||v<=0||Math.abs(v-1)<1e-9) delete p.iconScale;   // trống / 1 = mặc định, không lưu
+        if(raw===''||!Number.isFinite(v)||v<=0||Math.abs(v-1)<1e-9) delete p.iconScale;
         else p.iconScale=Math.max(0.2,Math.min(5,Math.round(v*100)/100));
         renderNodeEditor();
         if(typeof requestRedraw==='function') requestRedraw();

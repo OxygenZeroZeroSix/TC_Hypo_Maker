@@ -1,8 +1,3 @@
-// Hỏi cách nhập track khi Log đang có bão: thêm vào (giữ track cũ) hay xóa hết rồi nhập.
-//   const plan = await TcmImportMode.begin();   // null = người dùng Hủy
-//   plan.apply();  // gọi ngay TRƯỚC khi thêm mỗi track. Chế độ "xóa" chỉ xóa 1 lần, ở track đầu tiên
-//                  // thật sự được thêm (tải lỗi / bị lọc hết / bấm Dừng sớm thì track cũ còn nguyên).
-//                  // Trả true đúng lần vừa xóa.
 (function (root) {
     'use strict';
     const TEXT = {
@@ -17,7 +12,7 @@
             apply() {
                 if (!pending) return false;
                 pending = false;
-                if (typeof saveState === 'function') saveState(); // để Undo lấy lại được track cũ
+                if (typeof saveState === 'function') saveState();
                 appState.tracksList = [];
                 appState.activeTrackIndex = -1;
                 appState.activeNodeRef = null; appState.hoverNodeRef = null;
@@ -26,11 +21,9 @@
             }
         };
     }
-    // Nhiều file trong 1 lần Load: chỉ hỏi 1 lần, mọi bộ nhập dùng chung plan đang giữ.
     let held = null;
     function hold(plan) { held = plan; }
     function release() { held = null; }
-    // true = đang chọn "xóa" nhưng chưa xóa -> track cũ không được tính là "đã nhập".
     function pendingReplace() { return !!(held && held.pending()); }
     async function begin() {
         if (held) return held;

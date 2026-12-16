@@ -1,23 +1,15 @@
-// Trường gió 4 góc phần tư (kiểu JTWC) với các ngưỡng L/TD -> Cat5.
-// Mỗi ngưỡng có 4 bán kính [NE, SE, SW, NW] (pixel "thế giới", cùng đơn vị p.r6/p.r10).
-//  - Dữ liệu thật: p.rq = { 34:[NE,SE,SW,NW], 50:[...], 64:[...] } (IBTrACS / ATCF).
-//  - Dự án cũ chỉ có p.r6 (34kt) / p.r10 (64kt): getRq() quy đổi thành 4 góc bằng nhau.
-//  - Ngưỡng không có số đo (L/TD, Cat2..Cat5) để 0, không ước lượng.
 window.WindField = (() => {
     const TD_KT = (window.AppConfig && AppConfig.TD_VMIN_KT) || 20.86;
-    // colorKey: tra màu trong INTENSITY_CONFIG. L/TD dùng màu của L (xanh cyan).
     const LEVELS = [
         { key: 'L',  label: 'L/TD', kt: TD_KT, colorKey: 'LOW'  },
         { key: 'TS', label: 'TS',   kt: 34,     colorKey: 'TS'   },
-        { key: 'R50', label: '50kt', kt: 50,     color: '#AEEA00'   }, // giữa xanh lá (TS) và vàng (Cat1)
+        { key: 'R50', label: '50kt', kt: 50,     color: '#AEEA00'   },
         { key: 'C1', label: 'Cat1', kt: 64,     colorKey: 'CAT1' },
         { key: 'C2', label: 'Cat2', kt: 83,     colorKey: 'CAT2' },
         { key: 'C3', label: 'Cat3', kt: 96,     colorKey: 'CAT3' },
         { key: 'C4', label: 'Cat4', kt: 113,    colorKey: 'CAT4' },
         { key: 'C5', label: 'Cat5', kt: 137,    colorKey: 'CAT5' }
     ];
-    // Khoá lưu trong p.rq cho từng ngưỡng = kt làm tròn (21, 34, 50, 64, 83, 96, 113, 137).
-    // 34/50/64 trùng khoá IBTrACS/ATCF (R34/R50/R64) nên import vào thẳng.
     LEVELS.forEach(lv => { lv.rqKey = Math.round(lv.kt); });
     const RQ_KEYS = LEVELS.map(lv => lv.rqKey);
 
@@ -26,12 +18,8 @@ window.WindField = (() => {
         const cfg = (typeof INTENSITY_CONFIG !== 'undefined' && INTENSITY_CONFIG[lv.colorKey]) || null;
         return cfg ? cfg.color : '#ffffff';
     }
-    // Tên 4 góc theo thứ tự lưu trong mảng bán kính (chiều kim đồng hồ từ Bắc).
     const QUAD_NAMES = ['NE', 'SE', 'SW', 'NW'];
 
-    // Lấy dữ liệu 4 góc của 1 node: p.rq = { 34:[NE,SE,SW,NW], 50:[...], 64:[...] } (pixel "thế giới").
-    // Dự án cũ (lưu trước khi bỏ C8/C12) chỉ có p.r6 (34kt) / p.r10 (64kt): tự quy đổi thành
-    // 4 góc bằng nhau để không mất dữ liệu cũ.
     function getRq(p) {
         if (!p) return null;
         if (p.rq && typeof p.rq === 'object') return p.rq;
@@ -42,7 +30,6 @@ window.WindField = (() => {
         if (r10 > 0) o[64] = [r10, r10, r10, r10];
         return o;
     }
-    // Chuyển hẳn dữ liệu cũ r6/r10 sang rq trên chính node (dùng khi mở Node Editor / lưu).
     function migrateLegacy(p) {
         if (!p) return;
         if (!p.rq && (p.r6 > 0 || p.r10 > 0)) {
@@ -56,8 +43,6 @@ window.WindField = (() => {
         delete p.r6; delete p.r10; delete p.r6Source; delete p.r10Source;
     }
 
-    // Bán kính 4 góc cho từng ngưỡng của LEVELS. rqOverride (nếu có) thay cho p.rq.
-    // Ngưỡng chưa có số đo = 0, không ước lượng.
     function computeLevels(p, rqOverride) {
         const res = LEVELS.map(() => [0, 0, 0, 0]);
         if (!p) return res;
@@ -84,7 +69,6 @@ window.WindField = (() => {
         return !s || s[key] !== false;
     }
 
-    // Vẽ 1 ngưỡng: 4 cung phần tư, mỗi góc bán kính riêng (NE, SE, SW, NW theo chiều kim đồng hồ từ Bắc).
     function pathQuadrants(ctx, cx, cy, r) {
         const A = [-Math.PI / 2, 0, Math.PI / 2, Math.PI, Math.PI * 1.5];
         ctx.beginPath();
@@ -93,7 +77,6 @@ window.WindField = (() => {
         ctx.closePath();
     }
 
-    // radii: [LEVELS][4] đã ease; alphas: [LEVELS]. Vẽ từ ngưỡng thấp (ngoài cùng) tới cao.
     function draw(ctx, cx, cy, radii, alphas, baseAlpha, fillOpacity, lineW) {
         for (let li = 0; li < LEVELS.length; li++) {
             const lv = LEVELS[li];

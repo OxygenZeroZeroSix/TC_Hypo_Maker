@@ -20,9 +20,6 @@ function showEquatorModal(msg) {
     modal.classList.add('active');
 }
 
-/**
- * Đóng Popup Modal
- */
 function closeEquatorModal() {
     const modal = document.getElementById('equator-modal');
     if (modal) {
@@ -30,14 +27,12 @@ function closeEquatorModal() {
     }
 }
 
-// Bấm phím ESC trên bàn phím để đóng Modal
 window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
         closeEquatorModal();
     }
 });
 
-// Click ra ngoài khoảng xám (overlay) để đóng Modal
 document.addEventListener('click', (e) => {
     const modal = document.getElementById('equator-modal');
     if (e.target === modal) {
@@ -97,9 +92,6 @@ document.addEventListener('click', (e) => {
             return { lat, lon };
         }
 
-        // Cached once instead of re-queried via getElementById on every animation frame
-        // (this runs every redrawScene) — same elements, just looked up once. Populated lazily
-        // since this file can run before all DOM nodes exist.
         let _coordsDisplayEls = null;
         function getCoordsDisplayEls() {
             if (!_coordsDisplayEls) {
@@ -120,7 +112,6 @@ document.addEventListener('click', (e) => {
             return _coordsDisplayEls;
         }
 
-        // Badge nhỏ luôn hiện — hiển thị camera zoom hiện tại (appState.cameraZoom).
         let _zoomHudEl = null;
         function updateZoomHud() {
             if (_zoomHudEl === null) _zoomHudEl = document.getElementById('zoomHud') || false;
@@ -130,7 +121,6 @@ document.addEventListener('click', (e) => {
             if (_zoomHudEl.textContent !== zt) _zoomHudEl.textContent = zt;
         }
 
-        // Ghi textContent chỉ khi đổi (ghi lại cùng giá trị vẫn làm trình duyệt invalid layout mỗi khung).
         function _setTxt(el, v) { if (el && el.textContent !== v) el.textContent = v; }
 
         function updateSelectedCoordsDisplay() {
@@ -141,7 +131,6 @@ document.addEventListener('click', (e) => {
             const t = translations[appState.currentLang] || translations.en;
             const editMode = true;
 
-            // The coordinate HUD is the single compact status panel; it reads the selected node.
             const canEditCoords = editMode && !!appState.activeNodeRef && isBgLoaded;
             if (coordsHud) {
                 const _cd = editMode ? 'flex' : 'none';
@@ -221,7 +210,6 @@ document.addEventListener('click', (e) => {
                 return;
             }
 
-            // Giữ nguyên luật không cho track vượt Xích đạo.
             const trk = appState.tracksList[appState.activeTrackIndex];
             if (trk) {
                 const hemi = getTrackHemisphere(trk);
@@ -319,8 +307,6 @@ document.addEventListener('click', (e) => {
                 applyStatusToHoverPoint(targetStatus);
             }
 
-            // Chỉ phím Delete mới xóa điểm. Backspace bị bỏ có chủ đích: dễ bấm nhầm
-            // (nhất là khi vừa gõ xong ở ô nhập rồi rời focus) làm mất node ngoài ý muốn.
             if (e.key === 'Delete') {
                 if (appState.activeNodeRef && appState.activeTrackIndex !== -1 && appState.tracksList[appState.activeTrackIndex]) {
                     saveState();
@@ -330,8 +316,6 @@ document.addEventListener('click', (e) => {
                     if (Array.isArray(trk.futureBranches)) {
                         trk.futureBranches = trk.futureBranches
                             .map(branch => Array.isArray(branch) ? branch.filter(p => p !== appState.activeNodeRef) : branch)
-                            // Giữ lại nhánh rỗng nếu nó đang là nhánh "hoạt động" (vừa
-                            // tạo, chưa kịp đặt điểm nào) — chỉ dọn các nhánh rỗng khác.
                             .filter(branch => (Array.isArray(branch) && branch.length > 0) || branch === appState.activeForecastBranch);
                     }
                     if (appState.activeForecastBranch && !trk.futureBranches?.includes(appState.activeForecastBranch)) {
@@ -400,10 +384,6 @@ document.addEventListener('click', (e) => {
         document.getElementById('btnSingleTrack').addEventListener('click', toggleSingleTrackMode);
 
         function applyIntensityToHoverPoint(targetIntensity) {
-            // Chỉ áp dụng cho điểm đang HOVER (di chuột qua). Nếu không có
-            // điểm nào đang hover thì không làm gì cả — không còn fallback
-            // sang điểm đang ĐƯỢC CHỌN (activeNodeRef) như trước đây, để tránh
-            // vô tình đổi cường độ của điểm đã chọn khi con trỏ đã rời khỏi nó.
             const targetNode = appState.hoverNodeRef;
             if (targetNode && appState.activeTrackIndex !== -1 && appState.tracksList[appState.activeTrackIndex]) {
                 const trk = appState.tracksList[appState.activeTrackIndex];
@@ -411,7 +391,6 @@ document.addEventListener('click', (e) => {
                     (Array.isArray(trk.futureBranches) && trk.futureBranches.some(b => Array.isArray(b) && b.includes(targetNode)));
 
                 if (isPointInActiveTrack) {
-                    // 2 điểm đầu của track tự vẽ bị khóa ở L.
                     if (isManualStartLowPoint(trk, targetNode)) {
                         document.getElementById('intensitySelect').value = 'LOW';
                         return;
@@ -458,7 +437,6 @@ function updateUnitDependentLabels() {
     const windUnit = appState.windDisplayUnit === 'mph' ? 'mph' : (appState.windDisplayUnit === 'kph' ? 'kph' : 'kt');
     const pressureUnit = appState.pressureDisplayUnit === 'mb' ? 'mb' : 'hPa';
     const t = translations[appState.currentLang] || {};
-    // Legend vùng gió: ngưỡng 34/50/64 kt đổi theo đơn vị gió đang chọn.
     const legThr = { legWind34: [34, 39, 63], legWind50: [50, 58, 93], legWind64: [64, 74, 119] };
     for (const id of Object.keys(legThr)) {
         const el = document.getElementById(id);
@@ -476,7 +454,6 @@ function updateLanguage(lang) {
     appState.currentLang = lang;
     const t = translations[lang];
 
-    // existing updates (keep your previous ones)...
     document.getElementById('langSelect').value = lang;
     document.getElementById('welcomeLangSelect').value = lang;
 
@@ -505,7 +482,6 @@ function updateLanguage(lang) {
     document.getElementById('btnExportTxt').title = t.btnExportTxtTip;
     document.getElementById('btnImportTxt').title = t.btnImportTxtTip;
     document.getElementById('btnReset').title = t.btnResetTip;
-    // HUD visible labels (text mode; no icon-only buttons)
     const hudTextMap = {
         btnHudToggle: document.getElementById('btnHudToggle') ? (document.getElementById('hudControl')?.classList.contains('hud-panel-collapsed') ? t.hudShow : t.hudHide) : '',
         hudTitle: t.hudTitle,
@@ -525,14 +501,12 @@ function updateLanguage(lang) {
         if (el && text) el.textContent = text;
     });
 
-    // status & intensity options
     ['optStatusTropical', 'optStatusSubtropical', 'optStatusExtratropical',
      'optUNK', 'optTD', 'optTS', 'optCat1', 'optCat2', 'optCat3', 'optCat4', 'optCat5'].forEach(id => {
         const el = document.getElementById(id);
         if (el && t[id]) el.textContent = t[id];
     });
 
-    // modals / labels
     document.getElementById('helpTitle').textContent = t.helpTitle;
     document.getElementById('helpBodyContent').innerHTML = t.helpBody;
     document.getElementById('logTitle').textContent = t.logTitle;
@@ -543,7 +517,7 @@ function updateLanguage(lang) {
         const el = document.getElementById(id);
         if (el && t[id]) el.textContent = t[id];
     });
-    if (typeof window.applySettingsLayoutLang === 'function') window.applySettingsLayoutLang();   // tiêu đề tab / nhóm Settings
+    if (typeof window.applySettingsLayoutLang === 'function') window.applySettingsLayoutLang();
     const btnSettingsReadmeEl = document.getElementById('btnSettingsReadme');
     if (btnSettingsReadmeEl) btnSettingsReadmeEl.textContent = t.btnSettingsReadMore || (lang === 'vi' ? 'Đọc thêm' : 'Read More');
     document.getElementById('lblLang').textContent = t.lblLang;
@@ -596,13 +570,11 @@ function updateLanguage(lang) {
     });
     updateUnitDependentLabels();
 
-    // welcome modal
     const welcomeTitleEl = document.getElementById('welcomeTitle');
     if (welcomeTitleEl) welcomeTitleEl.textContent = t.welcomeTitle || (lang === 'vi' ? 'Chào Mừng' : 'Welcome');
     const welcomeMsgEl = document.getElementById('welcomeMsg');
     if (welcomeMsgEl) welcomeMsgEl.textContent = t.welcomeMsg || (lang === 'vi' ? 'Vui lòng chọn ngôn ngữ của bạn:' : 'Please select your preferred language:');
 
-    // welcome modal Start button
     const btnStart = document.getElementById('btnStartApp');
     if (btnStart) btnStart.textContent = t.welcomeStart || (lang === 'vi' ? 'Bắt Đầu' : 'Start');
     const welcomeReadmeBodyEl = document.getElementById('welcomeReadmeBody');
@@ -618,14 +590,13 @@ function updateLanguage(lang) {
     const closeReadmeBottomEl = document.getElementById('btnCloseReadmeBottom');
     if (closeReadmeBottomEl) closeReadmeBottomEl.textContent = t.readmeClose || (lang === 'vi' ? 'Đóng' : 'Close');
 
-    // update coords and log UI if open
     updateSelectedCoordsDisplay();
     if (logModal && logModal.style.display === 'flex') renderLogList();
 
             if (typeof updateNameBankLanguage === 'function') updateNameBankLanguage();
             if (typeof window.refreshIBTracsLanguage === 'function') window.refreshIBTracsLanguage();
             if (typeof window.refreshForecastLanguage === 'function') window.refreshForecastLanguage();
-    if (window.AppI18n && window.AppI18n.applyStatic) window.AppI18n.applyStatic(lang);   // phần chữ tĩnh trong index.html chưa có key riêng
+    if (window.AppI18n && window.AppI18n.applyStatic) window.AppI18n.applyStatic(lang);
 }
 
         document.getElementById('langSelect').addEventListener('change', (e) => updateLanguage(e.target.value));
@@ -633,7 +604,6 @@ function updateLanguage(lang) {
             welcomeLangSelect.addEventListener('change', (e) => updateLanguage(e.target.value));
         }
 
-        // Sliding HUD toggle
         const btnCoordsToggle = document.getElementById('btnCoordsToggle');
         const coordsHud = document.getElementById('coordsHud');
         if (btnCoordsToggle && coordsHud) {

@@ -8,7 +8,6 @@
     <link rel="stylesheet" href="src/mobile.css">
 </head>
 <body>
-    <!-- Modal Cảnh Báo Xích Đạo -->
     <div id="equator-modal" class="modal-overlay">
         <div class="modal-box">
             <div class="modal-header">
@@ -94,8 +93,6 @@
         </div>
     </div>
 
-    <!-- Badge hiện camera zoom hiện tại (luôn hiện) —
-         chủ yếu để debug/canh Auto Zoom / Follow storm cho dễ thấy zoom đang ở mức nào. -->
     <div id="zoomHud" title="Camera zoom hiện tại">Zoom: 1.00x</div>
 
 
@@ -393,7 +390,6 @@
                     <input type="file" id="bgInputModal" accept="image/*">
                 </div>
 
-                <!-- Basin boundaries / graticule / PAR / coastline injected here by basins.js -->
                 <div id="settingsMapDynamic"></div>
             </div>
             <div class="settings-section" id="settingsSectionCamera">
@@ -415,8 +411,8 @@
 
             </div>
 
-            </div><!-- /settings-pages -->
-            </div><!-- /settings-layout -->
+            </div>
+            </div>
 
             <div class="settings-readmore-row">
                 <button id="btnSettingsReadme" class="btn-info" type="button">Read More</button>
@@ -463,7 +459,6 @@
 
 
     <canvas id="vetCanvas"></canvas>
-    <!-- Scripts: classic (non-module) => LOAD ORDER MATTERS, see README.md -->
     <script src="src/core/state.js"></script>
     <script src="src/ui/app-dialog.js"></script>
     <script src="src/data/import-mode.js"></script>

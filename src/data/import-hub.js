@@ -1,7 +1,3 @@
-// Import Hub — một nút "Import" duy nhất trên HUD; bấm vào mở menu chọn nguồn dữ liệu.
-// Mỗi nguồn (IBTrACS, NaTyphoon, ...) tự đăng ký bằng:
-//   ImportHub.register({ id, label, desc: { vi, en }, open: fn })
-// Thêm nguồn mới = thêm 1 file parser + gọi register, không cần đụng tới HUD.
 (function () {
     'use strict';
     const sources = [];
@@ -69,7 +65,6 @@
 
     function openModal() {
         ensureUI(); applyText();
-        // Chỉ có 1 nguồn thì khỏi hỏi, mở thẳng.
         document.getElementById('importHubModal').style.display = 'flex';
     }
     function closeModal() { const m = document.getElementById('importHubModal'); if (m) m.style.display = 'none'; }

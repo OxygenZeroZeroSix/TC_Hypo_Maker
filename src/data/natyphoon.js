@@ -1,22 +1,10 @@
 
-// NaTyphoon ATCF best-track importer.
-// Source used by Wikipedia/WikiProject Tropical cyclones track maps:
-// NOAA ATCF data mirrored/served by NaTyphoon.
-//
-// File pattern:
-//   https://www.natyphoon.top/atcf/temp/b{basin}{stormNumber}{year}.dat
-//
-// Example:
-//   bwp232026.dat -> WP 23, 2026
 (function () {
     'use strict';
 
-    // Invest tracks live in a separate archive, one subfolder per year, with
-    // an extra single-letter grouping folder inside each basin, e.g.:
-    //   https://www.natyphoon.top/atcf/invest/2017invest/WP/C/bwp952017.dat
     const INVEST_ROOT = 'https://www.natyphoon.top/atcf/invest';
     const BASINS = ['AL', 'EP', 'CP', 'WP', 'IO', 'SH', 'SI', 'SP'];
-    const BF = window.TcmBulkFilter; // bộ lọc import hàng loạt (bulk-filter.js)
+    const BF = window.TcmBulkFilter;
     const BASIN_NAMES = {
         vi: {
             AL:'Bắc Đại Tây Dương', EP:'Đông Bắc Thái Bình Dương', CP:'Trung tâm Thái Bình Dương',
@@ -135,10 +123,10 @@
     let selected = null;
     let lastStatus = null;
     let currentInvestStorms = [];
-    let typeFilter = 'all';          // all | named | invest
+    let typeFilter = 'all';
     try { const v = localStorage.getItem('tcm.natyphoon.typeFilter'); if (v === 'named' || v === 'invest') typeFilter = v; } catch {}
-    const checkedUrls = new Set();   // invest được tick để import hàng loạt
-    let batchFiles = [];             // các track đã parse từ nhiều file .dat
+    const checkedUrls = new Set();
+    let batchFiles = [];
 
     function lang() {
         return (typeof appState !== 'undefined' && appState.currentLang === 'vi') ? 'vi' : 'en';
@@ -167,14 +155,12 @@
         u => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`
     ];
 
-    let goodRoute = -1; // chỉ số route đã tải thành công gần nhất -> thử trước, khỏi mất 9s/file cho proxy chết
+    let goodRoute = -1;
     async function fetchText(url) {
         if (cache.has(url)) return cache.get(url);
 
         const candidates = [];
         const sharedProxy = (window.AppConfig && AppConfig.NCICS_PROXY_URL || '').trim();
-        // The existing NCICS worker is a generic URL fetch proxy, so it can
-        // also be used for NaTyphoon without requiring another deployment.
         if (sharedProxy) candidates.push(`${sharedProxy.replace(/\/+$/, '')}/?url=${encodeURIComponent(url)}`);
         PUBLIC_PROXIES.forEach(build => candidates.push(build(url)));
         candidates.push(url);
@@ -208,7 +194,6 @@
         if (!m) return null;
         let value = Number(m[1]);
         if (!Number.isFinite(value)) return null;
-        // ATCF uses tenths of degrees, e.g. 143N = 14.3N and 1414E = 141.4E.
         value /= 10;
         if ((isLat && value > 90) || (!isLat && value > 180)) return null;
         if (m[2] === 'S' || m[2] === 'W') value = -value;
@@ -217,7 +202,7 @@
 
     function parseAtcfDate(v) {
         const s = clean(v);
-        if (!/^\d{10}(\d{2})?$/.test(s)) return null; // 10 số = YYYYMMDDHH; 12 số = thêm phút (track kiểu Wikipedia có mốc lẻ)
+        if (!/^\d{10}(\d{2})?$/.test(s)) return null;
         const y = Number(s.slice(0,4)), mo = Number(s.slice(4,6)), d = Number(s.slice(6,8));
         const h = Number(s.slice(8,10)), mi = s.length === 12 ? Number(s.slice(10,12)) : 0;
         const ms = Date.UTC(y, mo - 1, d, h, mi);
@@ -225,18 +210,12 @@
     }
 
     function splitAtcf(line) {
-        // ATCF is comma-separated, with optional blank fields.
         return line.split(',').map(v => v.trim());
     }
 
     function intensityFromWind(wind, type) {
         const nature = clean(type).toUpperCase();
         if (nature === 'ET' || nature === 'EX') return 'EX';
-        // Subtropical systems are their own categories in this app (SD/SS,
-        // see config.js's INTENSITY_CONFIG) — check these BEFORE the
-        // wind-speed ladder below, so a subtropical storm/depression stays
-        // subtropical instead of collapsing into the tropical TS/TD it
-        // happens to share a wind range with.
         if (nature === 'SD') return 'SD';
         if (nature === 'SS') return 'SS';
         if (Number.isFinite(wind)) {
@@ -253,15 +232,12 @@
         return 'LOW';
     }
 
-    // Track import: LOW (L) CHỈ dành cho giai đoạn mới hình thành (chuỗi node LOW ở
-    // ĐẦU track, trước node nhiệt đới đầu tiên). Mọi lần suy yếu về sau (sau khi đã
-    // từng đạt TD+) đều là REM (Z). Node EX giữ nguyên EX.
     function markRemnantLows(points) {
         if (!Array.isArray(points) || points.length < 2) return;
         const isTropical = (c) => c && c !== 'LOW' && c !== 'REM' && c !== 'EX';
         let first = -1;
         for (let i = 0; i < points.length; i++) if (isTropical(points[i].intensity)) { first = i; break; }
-        if (first < 0) return;              // chưa từng đạt TD+: toàn bộ vẫn là LOW
+        if (first < 0) return;
         for (let i = first + 1; i < points.length; i++) {
             if (points[i].intensity === 'LOW') points[i].intensity = 'REM';
         }
@@ -270,7 +246,6 @@
     function nmToPixels(nm, lat) {
         if (!Number.isFinite(nm) || nm <= 0 || typeof isBgLoaded === 'undefined' || !isBgLoaded || !bgImage?.width) return 0;
         const pxLat = bgImage.height / 180;
-        // Equirectangular: 1 nm = 1/60 độ vĩ độ, cố định theo vĩ độ -> không cosLat.
         return nm / 60 * pxLat;
     }
 
@@ -279,30 +254,16 @@
         return geoToWorld(lat, lon);
     }
 
-    // Numbered storms use plain digits (zero-padded to 2, e.g. "4" -> "04"),
-    // but NaTyphoon/JTWC invest tracks use letter+digit codes instead
-    // (e.g. "B0", "B1", "T1"...) that must be compared as-is, not padded.
     function normalizeStormNumber(v) {
         const s = clean(v).toUpperCase();
         return /^\d+$/.test(s) ? s.padStart(2, '0') : s;
     }
 
-    // Hậu xử lý chung cho mọi track import (NaTyphoon / JMA / JTWC): LOW đầu track, REM, trải node trùng,
-    // điền gió/áp thiếu. Tách ra từ parseAtcfCore để các nguồn khác dùng lại.
     function finalizeTrackPoints(points, seedPrefix) {
         markRemnantLows(points);
 
-        // Track import NaTyphoon/IBTrACS: 2 node ĐẦU TIÊN bắt buộc là L (LOW),
-        // bất kể dữ liệu gốc tính ra Category gì. Đây chỉ là GIÁ TRỊ MẶC ĐỊNH
-        // khi import — KHÔNG khóa UI, người dùng vẫn sửa tay bình thường trong
-        // Node Editor sau đó (xem editor.js: isManualDrawnTrack() chỉ áp dụng
-        // cho track MANUAL, không áp dụng cho track import).
         for (let i = 0; i < Math.min(2, points.length); i++) points[i].intensity = 'LOW';
 
-        // Các dòng ATCF/NATYPHOON đôi khi lặp lại đúng toạ độ ở nhiều mốc giờ
-        // liên tiếp do lỗi dữ liệu import, khiến track đứng im rồi nhảy cóc
-        // ("giật cục") khi tua. Nội suy tuyến tính lat/lon của cả chuỗi node
-        // trùng đó theo tỉ lệ thời gian giữa node hợp lệ liền trước và liền sau.
         (function spreadOverlappingNodes(pts) {
             const EPS = 1e-6;
             const sameSpot = (a, b) => Math.abs(a.lat - b.lat) < EPS && Math.abs(a.lon - b.lon) < EPS;
@@ -333,13 +294,6 @@
             }
         })(points);
 
-        // VMax/MSLP 0 (đã lọc thành null/undefined ở trên vì đó là sentinel
-        // "không có dữ liệu" của ATCF) không nên để trống trên track — mỗi
-        // điểm thiếu giờ lấy giá trị hợp lệ GẦN NHẤT (trước hoặc sau, ưu tiên
-        // điểm gần hơn) thay vì hiển thị trống ở đúng điểm đó. Chỉ khi CẢ
-        // TRACK không có lấy một điểm hợp lệ nào thì mới giữ nguyên
-        // undefined — formatWind/formatPressure (track-utils.js)
-        // sẽ hiển thị "UNKNOWN" cho trường hợp đó.
         function fillMissingScalarNearest(pts, key, sourceKey) {
             const n = pts.length;
             const prevVal = new Array(n).fill(null);
@@ -361,7 +315,6 @@
                     pts[i][key] = nextVal;
                     if (sourceKey) pts[i][sourceKey] = 'INTERPOLATED';
                 }
-                // Cả 2 phía đều không có -> cả track không có dữ liệu này, giữ undefined.
             }
         }
         {
@@ -373,15 +326,6 @@
         fillMissingScalarNearest(points, 'pressureMb', 'pressureSource');
     }
 
-    // ATCF B-deck / BEST rows can contain separate radius records for
-    // 34/50/64 kt at the same timestamp. Group them by timestamp and keep
-    // the primary BEST position/intensity plus the 34/50/64 kt quadrant radii
-    // radii from their corresponding radius records.
-    // `matchRow(basin, rawNumber)` decides which rows belong to the storm
-    // being imported — see parseAtcf() (URL flow, matches basin+number) and
-    // parseAtcfByBasin() (local file import, matches basin only since a
-    // single .dat file is always one storm regardless of how its internal
-    // number field is written).
     function parseAtcfCore(text, matchRow) {
         const groups = new Map();
         let basinSeen = null, numberSeen = null;
@@ -400,28 +344,14 @@
             const lon = decodeCoord(f[7], false);
             const vmaxRaw = num(f[8]);
             const mslpRaw = num(f[9]);
-            // ATCF convention: missing VMAX/MSLP is written as the literal digit
-            // 0 in this field (not blank), unlike most other numeric fields here.
-            // num() only knows "not parseable" vs "parseable" and happily returns
-            // 0 as a normal number — so without this check every "no data" row
-            // was stored and displayed as a real "0 kt" / "0 hPa" reading (e.g.
-            // PMin showing 0hPa) instead of being treated as missing.
             const vmax = (vmaxRaw === 0) ? null : vmaxRaw;
             const mslp = (mslpRaw === 0) ? null : mslpRaw;
             const type = clean(f[10]).toUpperCase();
-            // ATCF STORMNAME field (index 27 in the full extended layout).
-            // Files start invests off as a placeholder like "INVEST" and
-            // switch to the real designation later ("FOUR" while a numbered
-            // depression, then the assigned name like "MERBOK") — so we
-            // record it per-row and take the value from the latest matching
-            // row once sorted, giving the storm's final/most current name.
             const rowName = f.length > 27 ? clean(f[27]).toUpperCase() : '';
 
             if (!matchRow(basin, rawNumber)) continue;
             if (!Number.isFinite(timeMs) || lat == null || lon == null) continue;
 
-            // We want BEST rows. Some archives use a blank tech number with
-            // BEST, while others may contain forecast/analysis records too.
             if (tech !== 'BEST') continue;
 
             basinSeen = basin;
@@ -436,11 +366,8 @@
 
             const g = groups.get(key);
             if (rowName) g.stormName = rowName;
-            // ATCF radius rows: field 11 = radius threshold (34/50/64),
-            // field 12 = wind quadrant code, fields 13..16 = radii.
             const radiusThreshold = num(f[11]);
             if (radiusThreshold === 34 || radiusThreshold === 50 || radiusThreshold === 64) {
-                // 4 góc phần tư NEQ/SEQ/SWQ/NWQ (giữ số 0 = góc không có gió ngưỡng đó)
                 const q4 = f.slice(13,17).map(num);
                 if (q4.length === 4 && q4.every(Number.isFinite) && q4.some(v => v > 0)) g.quadNm[radiusThreshold] = q4;
             }
@@ -489,13 +416,10 @@
             });
         }
 
-        // Nhận diện bão lỗi trên dữ liệu THÔ, trước finalizeTrackPoints (nó ép 2 node đầu = L và điền gió/áp thiếu).
         const badScan = window.TcmBadStorm ? window.TcmBadStorm.scan(points) : null;
         finalizeTrackPoints(points, 'nat');
 
         if (points.length < 2) return null;
-        // Take the latest row (by time) that actually carries a name, other
-        // than the generic "INVEST" placeholder, as the storm's final name.
         let fileStormName = null;
         for (let i = rows.length - 1; i >= 0; i--) {
             if (rows[i].stormName && rows[i].stormName !== 'INVEST') { fileStormName = rows[i].stormName; break; }
@@ -512,23 +436,14 @@
         };
     }
 
-    // URL-fetch flow: caller already knows exactly which basin+number was
-    // requested, so match on both (numeric numbers zero-padded to 2 digits).
     function parseAtcf(text, expectedBasin, expectedNumber) {
         const wantNumber = normalizeStormNumber(expectedNumber);
         const built = parseAtcfCore(text, (basin, rawNumber) =>
             basin === expectedBasin && normalizeStormNumber(rawNumber) === wantNumber);
         if (!built) return null;
-        // Keep the caller's requested basin/number as the canonical label —
-        // e.g. still "23" even if the file happened to zero-pad differently.
         return { ...built, basin: expectedBasin, number: wantNumber };
     }
 
-    // Local file import flow: a .dat file is always one single storm, but
-    // its internal number field may be a plain number OR an invest code
-    // like "B0"/"B1" that has nothing to do with the "90"-style number in
-    // the filename — so we match by basin only and take whatever number the
-    // rows actually carry, instead of requiring the caller to guess it.
     function parseAtcfByBasin(text, expectedBasin) {
         return parseAtcfCore(text, (basin) => basin === expectedBasin);
     }
@@ -598,16 +513,6 @@
         document.body.appendChild(modal);
 
         document.getElementById('natyphoonClose').onclick=closeModal;
-        // FIX "đổi năm rồi bấm Find thì menu tự đóng": bấm nút Find làm ô Năm mất focus
-        // -> 'change' bắn ngay lúc MOUSEDOWN -> refreshInvestStorms() xoá danh sách +
-        // đổi dòng trạng thái làm modal (căn giữa bằng flex) co lại và nút Find bị dịch
-        // đi trước khi nhả chuột. Lúc nhả chuột con trỏ đã nằm ngoài nút (trên nền mờ)
-        // nên trình duyệt bắn 'click' lên phần tử cha chung = chính overlay `modal`
-        // => e.target === modal => closeModal(). Sửa 3 lớp:
-        //  1) chỉ đóng khi cả mousedown LẪN click đều thật sự nằm trên nền mờ,
-        //  2) mousedown trên Find không cướp focus của ô Năm (không còn change + click
-        //     chạy refresh 2 lần liên tiếp, không còn layout dịch giữa mousedown/mouseup),
-        //  3) Enter trong ô Năm cũng tìm luôn.
         let downOnBackdrop = false;
         modal.addEventListener('mousedown', e => { downOnBackdrop = (e.target === modal); });
         modal.onclick=e=>{ if (e.target===modal && downOnBackdrop) closeModal(); downOnBackdrop = false; };
@@ -633,7 +538,6 @@
         typeSel.onchange = () => {
             typeFilter = typeSel.value;
             try { localStorage.setItem('tcm.natyphoon.typeFilter', typeFilter); } catch {}
-            // Bỏ tick những mục vừa bị lọc ẩn để không import nhầm thứ không còn thấy trên list
             const vis = new Set(visibleInvests().map(s => s.url));
             for (const u of [...checkedUrls]) if (!vis.has(u)) checkedUrls.delete(u);
             renderInvestList();
@@ -649,23 +553,10 @@
         status(tx=>tx.investFind);
     }
 
-    // Invest mode swaps the manual number/letter typing for a clickable
-    // storm list, browsed the same way as the IBTrACS importer (pick a
-    // season/basin, hit Find, click a storm).
-    // Season "index" page for an invest year, e.g.
-    //   https://www.natyphoon.top/atcf/invest/2017invest/2017.htm
     function investSeasonUrl(year) {
         return `${INVEST_ROOT}/${year}invest/${year}.htm`;
     }
 
-    // The season page just links out to each invest's raw .dat file (path
-    // carries basin/letter-folder/code, e.g. AL/B/bal962017.dat), so we don't
-    // need to know its table layout to find the files — but the link text
-    // itself is only the raw code (e.g. "WP952017"), so to get a readable
-    // name we also grab the row's "Brief" column (last cell of the same
-    // <tr>), which carries the actual storm name once one has been
-    // assigned (e.g. "Super Typhoon NORU") or "Disturbance INVEST" while it
-    // hasn't.
     function parseInvestSeasonPage(html, year, pageUrl) {
         const doc = new DOMParser().parseFromString(html, 'text/html');
         const fileRe = /([A-Za-z]{2})\/([A-Za-z0-9])\/b([a-z]{2})([a-z0-9]+)(\d{4})\.dat(?:[?#].*)?$/i;
@@ -686,14 +577,6 @@
             const code = m[4].toLowerCase();
             const codeLabel = clean(a.textContent) || `${basin}${code.toUpperCase()}`;
 
-            // Table layout is: ... | File Size | Brief | Remarks. The Brief
-            // cell is second-to-last (NOT last — that's Remarks), and
-            // Remarks is normally empty. But once NaTyphoon assigns a real
-            // name it sometimes updates Remarks first (e.g. "Named HAISHEN")
-            // while Brief still shows the generic placeholder text (e.g.
-            // "Tropical Depression INVEST") for a while — so we splice the
-            // assigned name from Remarks into Brief's "INVEST" placeholder
-            // instead of ever using raw Remarks text as the display name.
             const row = a.closest('tr');
             const cells = row ? [...row.children] : [];
             const briefCell = cells.length > 1 ? clean(cells[cells.length - 2].textContent) : '';
@@ -707,7 +590,6 @@
             }
             const name = brief && brief !== codeLabel ? brief : codeLabel;
 
-            // invest = chưa có tên/số thật: Brief trống hoặc vẫn còn chữ INVEST
             const isInvest = !brief || /invest/i.test(brief);
             out.push({ basin, letter, code, year, name, codeLabel, url, isInvest });
         }
@@ -756,7 +638,6 @@
             (!q || s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q) || s.codeLabel.toLowerCase().includes(q)));
     }
 
-    // Số mục đang chờ import hàng loạt (tick trong list hoặc nhiều file .dat)
     function batchSize() { return batchFiles.length > 1 ? batchFiles.length : checkedUrls.size; }
     function updateBatchUI() {
         const n = batchSize();
@@ -769,10 +650,8 @@
         }
     }
 
-    // ---- Import hàng loạt (nhiều năm + bộ lọc) ----
     let bulk = null;
     const bulkOn = () => !!(bulk && bulk.filter.on);
-    // 'SH' (ATCF) gồm cả Nam Ấn Độ Dương lẫn Nam TBD -> cho chọn cả 2 hệ phân loại; từng track xác định theo kinh độ.
     function syncBulkSchemes() {
         if (!bulk) return;
         const b = (document.getElementById('natyphoonBasin') || {}).value;
@@ -788,7 +667,6 @@
         const v = sel.points.map(p => p.pressureMb).filter(x => Number.isFinite(x) && x > 0);
         return { year: entry.year, maxWind: sel.maxWind, minPres: v.length ? Math.min(...v) : null, scheme: BF.schemeKey(entry.basin, peakLon(sel.points)) };
     }
-    // Bộ lọc hàng loạt cho 1 track đã parse (dùng cho cả đường import đơn và file .dat): true = được nhập.
     function bulkPass(sel) {
         if (!bulkOn() || !sel || !sel.points?.length) return true;
         const year = Number.isFinite(sel.startMs) ? new Date(sel.startMs).getUTCFullYear() : NaN;
@@ -827,7 +705,7 @@
         if (bulkOn()) return refreshBulk();
         const year = Number(document.getElementById('natyphoonYear').value);
         const basin = document.getElementById('natyphoonBasin').value;
-        const mySeq = ++investRefreshSeq; // bỏ kết quả của lần tải cũ nếu đã có lần mới hơn
+        const mySeq = ++investRefreshSeq;
         currentInvestStorms = [];
         checkedUrls.clear(); batchFiles = [];
         selected = null;
@@ -864,10 +742,6 @@
             if (!built) throw new Error(t().noData);
             const numberLabel = normalizeStormNumber(built.number || entry.code);
             const shortName = `${entry.basin}${numberLabel}`;
-            // Prefer the name straight from the data file (it reflects the
-            // storm's final designation, e.g. "MERBOK") over the season
-            // page's Brief column, which can lag behind or say "Disturbance
-            // INVEST" even once a name has been assigned.
             const brief = built.fileStormName || entry.name;
             selected = { ...built, number: numberLabel, url: entry.url, name: shortName, brief };
 
@@ -891,17 +765,13 @@
     function openModal() {
         ensureUI();
         document.getElementById('natyphoonModal').style.display='flex';
-        if (bulkOn()) status(tx=>tx.investFind); else refreshInvestStorms(); // chế độ hàng loạt: đợi người dùng nhập năm rồi bấm tìm
+        if (bulkOn()) status(tx=>tx.investFind); else refreshInvestStorms();
     }
     function closeModal() {
         const m=document.getElementById('natyphoonModal');
         if(m)m.style.display='none';
     }
 
-    // Auto-detect the basin from the first valid ATCF data line in a locally
-    // imported .dat file. We deliberately do NOT try to detect/require a
-    // numeric storm number here — invest tracks use non-numeric codes like
-    // "B0"/"B1" (see parseAtcfByBasin above), so matching is basin-only.
     function detectBasin(text) {
         for (const raw of String(text).split(/\r?\n/)) {
             const line = raw.trim();
@@ -923,7 +793,6 @@
         });
     }
 
-    // Parse 1 file .dat -> object giống `selected` (hoặc null nếu không có BEST hợp lệ)
     function buildFromText(text, fileName) {
         const basin = detectBasin(text);
         if (!basin) return null;
@@ -948,7 +817,7 @@
 
     async function onFileChosen(e) {
         const files = Array.from((e.target.files) || []);
-        e.target.value = ''; // allow re-choosing the same file later
+        e.target.value = '';
         if (!files.length) return;
 
         selected=null; batchFiles=[]; checkedUrls.clear();
@@ -980,7 +849,6 @@
             updateBatchUI();
             return;
         }
-        // Nhiều file: import hàng loạt
         batchFiles = ok;
         document.getElementById('natyphoonPreview').innerHTML =
             `<b>${esc(t().batchFilesPreview(ok.length))}</b><br>` +
@@ -989,13 +857,11 @@
         updateBatchUI();
     }
 
-    // Dựng object track từ 1 mục `sel` rồi đẩy vào appState.tracksList (KHÔNG saveState/redraw — caller lo)
     function addTrackFrom(sel) {
         const points=sel.points.map(p=>(typeof AppConfig!=='undefined'&&AppConfig.normalizeLegacyWikiPoint)
             ? AppConfig.normalizeLegacyWikiPoint({...p}) : {...p});
         const importedStartTime=new Date(points[0].timeMs).toISOString();
         const track={
-            // Bão đã có tên: chỉ lấy tên, không kèm (mã). Invest chưa tên: giữ mã như cũ.
             name:sel.brief && !/invest/i.test(sel.brief) ? `${sel.brief}` : (sel.brief && !/^disturbance invest$/i.test(sel.brief) ? `${sel.brief} (${sel.name})` : `${sel.name}`),
             pastPoints:points,
             futurePoints:[],
@@ -1046,10 +912,9 @@
 
     let importing = false;
 
-    // Import hàng loạt: nhiều file .dat đã đọc, hoặc nhiều invest được tick (tải lần lượt)
     async function importBatch() {
         if (importing) return;
-        if (batchFiles.length <= 1) { // hỏi xác nhận trước khi tải số lượng lớn (chưa bật cờ importing nên huỷ là xong)
+        if (batchFiles.length <= 1) {
             const n = currentInvestStorms.filter(x => checkedUrls.has(x.url)).length;
             if (n > 100 && !(await window.AppDialog.confirm({ title: 'NaTyphoon', message: t().bulkConfirm(n) }))) return;
         }
@@ -1059,7 +924,7 @@
         const plan = window.TcmImportMode ? await window.TcmImportMode.begin() : { apply() { } };
         if (!plan) { importing = false; updateBatchUI(); return; }
         let ok = 0, fail = 0, skipped = 0;
-        const badSession = window.TcmBadStorm ? window.TcmBadStorm.session() : null; // blacklist bão lỗi của lượt import này
+        const badSession = window.TcmBadStorm ? window.TcmBadStorm.session() : null;
         const skipBad = !!(bulk && bulk.filter.skipBad);
         try {
             if (typeof saveState==='function') saveState();
@@ -1069,10 +934,8 @@
             } else {
                 items = currentInvestStorms.filter(s => checkedUrls.has(s.url)).map(entry => ({ entry }));
             }
-            // Tải song song (tối đa 10 file cùng lúc), nhưng thêm track theo đúng thứ tự list
             const results = new Array(items.length);
             let next = 0, done = 0;
-            // Bảng tiến trình + báo cáo nằm trong app; đóng báo cáo xong mới hiện báo cáo bão lỗi (nếu có).
             const run = window.TcmBulkRun.start({ total: items.length, lang, onClose: () => { if (badSession) badSession.report(); } });
             const rec = (it, sel, st, extra) => {
                 const entry = it.entry || {}, src = sel || it.ready || {};
@@ -1101,7 +964,6 @@
                             const numberLabel = normalizeStormNumber(built.number || entry.code);
                             sel = { ...built, number:numberLabel, url:entry.url,
                                     name:`${entry.basin}${numberLabel}`, brief: built.fileStormName || entry.name };
-                            // Hàng loạt: gió/áp suất/phân loại chỉ biết sau khi tải -> kiểm ở đây, không khớp thì bỏ qua.
                             if (bulkOn() && sel.points?.length && !BF.matches(statsOfSel(entry, sel), bulk.filter)) { results[i] = { skip:true }; done++; rec(it, sel, 'filtered', { reason: whyFiltered(it, sel) }); status(tx=>tx.batchFetching(done, items.length, entry.name)); continue; }
                         }
                         if (!sel.points?.length) throw new Error(t().noData);
@@ -1120,12 +982,12 @@
                 else if (sel) {
                     if (badSession && sel.badScan && sel.badScan.bad) {
                         badSession.add({ name: sel.brief || sel.name, id: sel.name }, sel.badScan, skipBad);
-                        if (skipBad) continue; // bão lỗi + bật "không import bão lỗi": chỉ ghi blacklist, không thêm track
+                        if (skipBad) continue;
                     }
                     plan.apply(); addTrackFrom(sel); ok++;
-                } else if (sel === null) fail++; // undefined = chưa xử lý vì người dùng bấm Dừng
+                } else if (sel === null) fail++;
             }
-            run.finish(); // màn báo cáo; bão lỗi được báo ngay sau khi đóng báo cáo (onClose)
+            run.finish();
         } finally {
             if (ok) afterImportRefresh();
             status(tx=>tx.batchDone(ok, fail, skipped), fail>0 && !ok);
@@ -1141,17 +1003,15 @@
             if(typeof showNotification==='function') showNotification((typeof appState !== 'undefined' && appState.currentLang === 'vi') ? 'Hãy đợi bản đồ nền tải xong.' : 'Please wait until the background map has loaded.');
             return;
         }
-        // Có >1 mục được tick / nhiều file => import hàng loạt
         if (batchSize() > 1 || (batchSize() === 1 && !selected?.points?.length)) { importBatch(); return; }
         if(!selected?.points?.length) return;
-        // Chế độ hàng loạt: bộ lọc gió/áp suất/phân loại áp cả khi chỉ nhập 1 bão (trước đây đường này bỏ qua bộ lọc).
         if (!bulkPass(selected)) { status(tx=>tx.batchDone(0, 0, 1)); return; }
 
         const badSession = window.TcmBadStorm ? window.TcmBadStorm.session() : null;
         const skipBad = !!(bulk && bulk.filter.skipBad);
         if (badSession && selected.badScan && selected.badScan.bad) {
             badSession.add({ name: selected.brief || selected.name, id: selected.name }, selected.badScan, skipBad);
-            if (skipBad) { badSession.report(); return; } // bão lỗi + bật "không import bão lỗi": chỉ báo, không nhập
+            if (skipBad) { badSession.report(); return; }
         }
         const sel = selected;
         importing = true;
@@ -1198,7 +1058,6 @@
 
     window.TcmTrackTools = { parseAtcfCore, normalizeStormNumber, finalizeTrackPoints, geoToPoint, nmToPixels, intensityFromWind };
 
-    // Register with the shared Import button (src/data/import-hub.js) instead of adding its own HUD button.
     if (window.ImportHub) window.ImportHub.register({
         id: 'natyphoon', label: 'NaTyphoon',
         desc: { vi: 'Best track ATCF theo năm/basin • gồm cả áp thấp invest, hoặc nhập từ file .dat', en: 'ATCF best tracks by year/basin • includes invest disturbances, or import a .dat file' },

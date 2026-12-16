@@ -1,9 +1,3 @@
-// Hộp thoại NẰM TRONG APP (thay confirm() / alert() của trình duyệt — không còn cửa sổ nào bật ra ngoài app).
-//   AppDialog.confirm({ title, message, okText, cancelText, danger }) -> Promise<boolean>
-//   AppDialog.choose({ title, message, choices: [{ value, label, danger, primary }], cancelText }) -> Promise<value|null>
-//   AppDialog.alert({ title, message, details, okText })              -> Promise<void>
-// Esc = Hủy, Enter = OK, bấm nền tối = Hủy. Nhiều hộp thoại gọi liền nhau sẽ xếp hàng (hiện lần lượt).
-// Nếu thiếu DOM (chạy test thuần) thì confirm trả false, alert trả ngay.
 (function (root) {
     'use strict';
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

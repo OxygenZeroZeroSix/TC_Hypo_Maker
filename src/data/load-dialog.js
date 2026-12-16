@@ -1,5 +1,3 @@
-// Nút Load: chọn file HOẶC dán text (giống bộ nhập Wikipedia). Cả hai đều đi qua TcmLoadFiles,
-// nên tự nhận diện định dạng và hỏi "Giữ và thêm / Xóa rồi nhập" như nhau.
 (function (root) {
     'use strict';
     const TEXT = {
@@ -12,7 +10,6 @@
         modal.remove(); modal = null;
         root.removeEventListener('keydown', onKey, true);
     }
-    // Chặn phím tắt của app khi hộp đang mở; không preventDefault để vẫn gõ / Ctrl+V được trong ô text.
     function onKey(e) {
         e.stopPropagation();
         if (e.key === 'Escape') { e.preventDefault(); close(); }
@@ -49,7 +46,6 @@
             else if (act === 'read') load(area.value);
             else if (act === 'cancel') close();
         });
-        // Dán xong là đọc luôn, như bộ nhập Wikipedia.
         area.addEventListener('paste', () => setTimeout(() => load(area.value), 0));
         root.addEventListener('keydown', onKey, true);
         area.focus();

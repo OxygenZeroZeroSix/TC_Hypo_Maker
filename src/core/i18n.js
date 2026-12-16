@@ -1,4 +1,3 @@
-// I18n module (phase 1: behavior-preserving extraction)
 window.AppI18n = (() => {
     const translations = {
             vi: {
@@ -413,7 +412,6 @@ window.AppI18n = (() => {
             }
         };
 
-    // ---- Chữ tĩnh trong index.html chưa có key riêng: [selector, vi, en, thuộc tính (bỏ trống = nội dung chữ), html?] ----
     const STATIC = [
         ['#btnCoordsToggle', 'Ẩn/hiện tọa độ', 'Show/hide coordinates', 'title'],
         ['#zoomHud', 'Camera zoom hiện tại', 'Current camera zoom', 'title'],
@@ -444,7 +442,7 @@ window.AppI18n = (() => {
             els.forEach(el => {
                 if (attr) el.setAttribute(attr, v);
                 else if (html) el.innerHTML = v;
-                else if (el.children.length) {   // có phần tử con (vd ô số bên cạnh): chỉ đổi đoạn chữ đầu, giữ nguyên con
+                else if (el.children.length) {
                     const tn = Array.from(el.childNodes).find(n => n.nodeType === 3 && n.nodeValue.trim());
                     if (tn) tn.nodeValue = v + ' '; else el.insertBefore(document.createTextNode(v + ' '), el.firstChild);
                 } else el.textContent = v;

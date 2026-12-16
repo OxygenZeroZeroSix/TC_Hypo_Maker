@@ -1,9 +1,3 @@
-// Nhập DỰ BÁO số trị (GFS, ECMWF, HWRF, UKMET, GEFS ensemble, AI cyclone...) thành track chuẩn của app.
-// 3 nguồn, cùng đổ vào một danh sách "ứng viên" rồi nhập chung:
-//   1) ATCF a-deck  (NHC / UCAR / JTWC / file .dat[.gz] / URL)  — track có sẵn của nhiều mô hình
-//   2) Lưới MSLP qua Open-Meteo (GFS, ECMWF IFS/AIFS, ICON, GEM...) + tracker tự dò tâm bão
-//   3) File CSV / JSON (vd Weather Lab của Google DeepMind) hoặc ATCF tải về máy
-// Phần parser/tracker là hàm thuần (ForecastCore) để test bằng Node; phần UI chỉ chạy khi có document.
 (function (root) {
     'use strict';
 
@@ -14,7 +8,6 @@
     function num(v) { const n = parseFloat(String(v ?? '').trim()); return Number.isFinite(n) ? n : null; }
     function tdVminKt() { return (root.AppConfig && root.AppConfig.TD_VMIN_KT) || 20.86; }
 
-    // ---------- gió -> cấp cường độ (khớp intensityFromRow của IBTrACS) ----------
     function intensityFrom(windKt, ty) {
         const t = String(ty || '').toUpperCase();
         if (t === 'EX' || t === 'ET') return 'EX';
@@ -33,7 +26,6 @@
         return 'LOW';
     }
 
-    // ================= 1) ATCF a-deck =================
     function atcfLat(s) { const m = /^(\d+)\s*([NS])$/i.exec(String(s).trim()); if (!m) return null; const v = Number(m[1]) / 10; return m[2].toUpperCase() === 'S' ? -v : v; }
     function atcfLon(s) { const m = /^(\d+)\s*([EW])$/i.exec(String(s).trim()); if (!m) return null; const v = Number(m[1]) / 10; return Math.round(wrapLon180(m[2].toUpperCase() === 'W' ? -v : v) * 10) / 10; }
     function atcfDate(s) {
@@ -46,7 +38,6 @@
         return lines.length > 0 && lines.every(l => { const c = l.split(','); return c.length >= 8 && /^\d{10}$/.test((c[2] || '').trim()); });
     }
 
-    // text -> mảng dòng đã chuẩn hoá. Dòng hỏng bị bỏ qua.
     function parseAtcf(text) {
         const out = [];
         for (const line of String(text).split(/\r?\n/)) {
@@ -60,8 +51,8 @@
             let quad = null;
             if (rad > 0) {
                 const q = [num(c[13]), num(c[14]), num(c[15]), num(c[16])].map(v => (v != null && v > 0) ? v : 0);
-                if (String(c[12] || '').toUpperCase() === 'AAA' && q[0] > 0) quad = [q[0], q[0], q[0], q[0]]; // vòng tròn đầy đủ
-                else if (q.some(v => v > 0)) quad = q; // [NE, SE, SW, NW] nm
+                if (String(c[12] || '').toUpperCase() === 'AAA' && q[0] > 0) quad = [q[0], q[0], q[0], q[0]];
+                else if (q.some(v => v > 0)) quad = q;
             }
             out.push({
                 basin: c[0], cy: c[1], init, tech: c[4], tau, lat, lon,
@@ -73,7 +64,6 @@
         return out;
     }
 
-    // dòng -> các nhóm (chu kỳ chạy x mô hình). BEST gộp theo thời điểm thật, không có tau.
     function groupAtcf(rows) {
         const groups = new Map();
         for (const r of rows) {
@@ -101,10 +91,9 @@
         return list;
     }
 
-    const ENSEMBLE_RE = /^[A-Z]{1,3}\d{2}$/; // AP01.., EE01.. (member của GEFS/ECMWF ENS)
+    const ENSEMBLE_RE = /^[A-Z]{1,3}\d{2}$/;
     const isEnsembleMember = tech => ENSEMBLE_RE.test(tech);
 
-    // ================= 3) CSV / JSON tolerant =================
     function splitCsvLine(line, delim) {
         const out = []; let cur = '', q = false;
         for (let i = 0; i < line.length; i++) {
@@ -124,7 +113,6 @@
         const head = splitCsvLine(lines[0], delim);
         return lines.slice(1).map(l => { const c = splitCsvLine(l, delim), o = {}; head.forEach((h, i) => { o[h] = c[i]; }); return o; });
     }
-    // JSON: mảng dòng phẳng, hoặc {tracks|storms|forecasts:[{name|id, points|track|data:[...]}]}
     function parseJsonRows(text) {
         const j = JSON.parse(text);
         if (Array.isArray(j) && j.every(x => x && typeof x === 'object' && !Array.isArray(x))) {
@@ -144,7 +132,6 @@
         return out;
     }
 
-    // Tự nhận cột theo tên (không phân biệt hoa thường). Trả về { cols, mapping, units }.
     function detectColumns(keys) {
         const norm = k => k.toLowerCase().replace(/[^a-z0-9]+/g, '_');
         const find = (...res) => keys.find(k => res.some(re => re.test(norm(k)))) || null;
@@ -165,14 +152,13 @@
     function toMs(v) {
         if (v == null || v === '') return null;
         const s = String(v).trim();
-        if (/^\d{10}$/.test(s) && Number(s) > 1e9) return Number(s) * 1000;            // epoch giây
-        if (/^\d{13}$/.test(s)) return Number(s);                                       // epoch ms
-        if (/^\d{10}$/.test(s)) return atcfDate(s);                                      // YYYYMMDDHH
+        if (/^\d{10}$/.test(s) && Number(s) > 1e9) return Number(s) * 1000;
+        if (/^\d{13}$/.test(s)) return Number(s);
+        if (/^\d{10}$/.test(s)) return atcfDate(s);
         const t = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s.replace(' ', 'T') + 'Z');
         return Number.isFinite(t) ? t : null;
     }
 
-    // rows (CSV/JSON) -> cùng dạng nhóm như groupAtcf
     function groupGeneric(rows) {
         if (!rows.length) return { groups: [], error: 'File không có dòng dữ liệu.' };
         const keys = Object.keys(rows[0]);
@@ -189,7 +175,7 @@
             if (timeMs == null && initMs != null && cols.lead) { const h = num(r[cols.lead]); if (h != null) timeMs = initMs + h * HOUR; }
             if (timeMs == null) continue;
             let w = cols.wind ? num(r[cols.wind]) : null; if (w != null) w *= windScale;
-            let p = cols.pres ? num(r[cols.pres]) : null; if (p != null && p > 50000) p /= 100; // Pa -> hPa
+            let p = cols.pres ? num(r[cols.pres]) : null; if (p != null && p > 50000) p /= 100;
             const label = cols.group.map(k => r[k]).filter(v => v != null && v !== '').join(' ') || 'track';
             const key = label + '|' + (initMs ?? '');
             let g = groups.get(key);
@@ -204,7 +190,6 @@
         return { groups: list, error: list.length ? null : 'Không dựng được track nào từ file (mỗi track cần >= 2 điểm).', mapping: cols };
     }
 
-    // text bất kỳ -> { groups, error, format }
     function parseAnyForecast(text) {
         const t = String(text).replace(/^\uFEFF/, '').trim();
         if (!t) return { groups: [], error: 'File rỗng.' };
@@ -215,10 +200,6 @@
         return Object.assign({ format: 'CSV' }, groupGeneric(parseCsvRows(t)));
     }
 
-    // ================= 2) Tracker trên lưới MSLP =================
-    // grid: { lats:[...tăng dần], lons:[...tăng dần, có thể vượt 180 để không gãy qua đường đổi ngày],
-    //         nT, pres: (t, iLat, iLon) -> hPa | null, wind: (t, iLat, iLon) -> kt | null }
-    // Trả về mảng { t, lat, lon, mslp, wind } — mỗi bước t là 1 node.
     function trackOnGrid(grid, start, opts) {
         const o = Object.assign({ searchDeg: 3, firstSearchDeg: 4, windRadDeg: 2.5, minDeficit: 1.5, distPenalty: 1.5 }, opts || {});
         const { lats, lons } = grid, nLa = lats.length, nLo = lons.length;
@@ -237,7 +218,6 @@
                     const d = degDist(lats[i], lons[j], pred.lat, pred.lon);
                     if (d > R) continue;
                     const p = P(t, i, j); if (p == null) continue;
-                    // cực tiểu cục bộ (<= 8 ô lân cận)
                     let isMin = true;
                     for (let di = -1; di <= 1 && isMin; di++) for (let dj = -1; dj <= 1; dj++) {
                         if (!di && !dj) continue;
@@ -249,7 +229,6 @@
                 }
             }
             if (!best) { if (++fails >= 2) break; pos = pred; continue; }
-            // tinh chỉnh tâm: trọng số theo độ sâu so với ô lân cận cao nhất trong 3x3
             let pmax = -Infinity;
             for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) { const q = P(t, best.i + di, best.j + dj); if (q != null && q > pmax) pmax = q; }
             let sw = 0, sla = 0, slo = 0;
@@ -258,9 +237,6 @@
                 const w = (pmax - q) + 1e-6; sw += w; sla += w * lats[best.i + di]; slo += w * lons[best.j + dj];
             }
             const cLat = sla / sw, cLon = slo / sw;
-            // độ sâu so với vành môi trường 4-6 độ quanh tâm
-            // (ô tìm nhỏ nên vành 4-6° thiếu ô -> dùng mọi ô cách tâm >= 2°). Bước đầu cũng phải qua kiểm tra,
-            // để vị trí không có bão không bị bám vào cực tiểu nhiễu.
             let rs = 0, rn = 0, as = 0, an = 0;
             for (let i = 0; i < nLa; i++) for (let j = 0; j < nLo; j++) {
                 const d = degDist(lats[i], lons[j], cLat, cLon);
@@ -271,7 +247,6 @@
             const envMean = rn >= 4 ? rs / rn : (an ? as / an : null);
             const deficit = envMean == null ? 0 : envMean - best.p;
             if (deficit < o.minDeficit) { if (++fails >= 2) break; pos = pred; continue; }
-            // gió max trong bán kính
             let wmax = null;
             for (let i = 0; i < nLa; i++) for (let j = 0; j < nLo; j++) {
                 if (degDist(lats[i], lons[j], cLat, cLon) > o.windRadDeg) continue;
@@ -286,7 +261,6 @@
         return out;
     }
 
-    // ---------- dựng điểm track của app từ điểm chuẩn hoá ----------
     function fillScalar(pts, key) {
         const n = pts.length; let any = pts.some(p => Number.isFinite(p[key])); if (!any) return;
         for (let i = 0; i < n; i++) {
@@ -298,7 +272,6 @@
         }
     }
 
-    // geo: { geoToWorld(lat,lon)->{x,y}|null, nmToPx(nm,lat) } — truyền vào để test được ngoài app
     function buildAppPoints(group, geo) {
         const pts = [];
         for (const s of group.points) {
@@ -326,9 +299,6 @@
     if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     if (typeof document === 'undefined') return;
 
-    // ======================================================================
-    //                                UI
-    // ======================================================================
     const TXT = {
         vi: {
             btn: 'Forecast', btnTitle: 'Nhập dự báo mô hình (GFS, ECMWF, ATCF, AI...)', title: 'Nhập dự báo mô hình',
@@ -421,8 +391,6 @@
     const state = { cands: [], checked: new Set(), tab: 'atcf', atcfGroups: [], files: [], busy: false };
 
     function status(msg, err) { const e = document.getElementById('fcStatus'); if (e) { e.textContent = msg; e.classList.toggle('error', !!err); } }
-    // Web: Open-Meteo có CORS nên gọi thẳng; NHC/UCAR không có CORS nên đi qua Cloudflare Worker của app
-    // (AppConfig.NCICS_PROXY_URL), rồi tới các CORS proxy công cộng.
     async function fetchText(url) {
         const proxy = (window.AppConfig && AppConfig.NCICS_PROXY_URL || '').trim().replace(/\/+$/, '');
         const direct = /^https:\/\/api\.open-meteo\.com\//.test(url);
@@ -441,7 +409,7 @@
                 const text = await resp.text();
                 if (!resp.ok) {
                     let reason = '';
-                    try { const j = JSON.parse(text); reason = j.reason || j.error_description || ''; } catch (_) { /* body không phải JSON */ }
+                    try { const j = JSON.parse(text); reason = j.reason || j.error_description || ''; } catch (_) {   }
                     const e = new Error(reason || ('HTTP ' + resp.status));
                     e.status = resp.status; e.retryAfter = Number(resp.headers.get('Retry-After')) || 0; e.reason = reason;
                     throw e;
@@ -462,7 +430,6 @@
     }
     const fmtInit = ms => ms == null ? 'BEST' : new Date(ms).toISOString().slice(0, 13).replace('T', ' ') + 'Z';
 
-    // ---- danh sách ứng viên (dùng chung 3 tab) ----
     function setCandidates(groups, opts) {
         const o = opts || {};
         state.cands = groups.map((g, i) => ({ id: 'c' + i, group: g, label: o.label ? o.label(g) : `${g.tech}`, sub: g.init != null ? fmtInit(g.init) : 'best track' }));
@@ -481,7 +448,6 @@
     }
     function updateImportBtn() { const b = document.getElementById('fcImport'); if (b) { b.textContent = T().importSel(state.checked.size); b.disabled = !state.checked.size; } }
 
-    // ---- tab ATCF ----
     function showCycle() {
         const sel = document.getElementById('fcCycle'), showEns = document.getElementById('fcEns').checked;
         const init = sel.value === 'BEST' ? null : Number(sel.value);
@@ -534,7 +500,6 @@
         try { loadAtcfText(await fetchText(url), url.split('/').pop()); } catch (e) { status(T().fail(e.message), true); }
     }
 
-    // ---- danh sách bão / vùng thấp đang hoạt động (tab A) ----
     const ACT = { items: [], sel: new Set(), cache: new Map(), token: 0 };
     function fileYear(n) { const m = /(\d{4})\.dat/.exec(n); return m ? +m[1] : null; }
     function sysTitle(it) {
@@ -569,7 +534,7 @@
                         let text = ACT.cache.get(f.url);
                         if (!text) { text = await fetchText(f.url); ACT.cache.set(f.url, text); }
                         const it = summarize(f, text); if (it) ACT.items.push(it);
-                    } catch (e) { /* bỏ qua file lỗi */ }
+                    } catch (e) {   }
                     status(T().actScanning(++done, files.length));
                 }
             };
@@ -608,8 +573,6 @@
         importChecked();
     }
 
-    // ---- tab Lưới (Open-Meteo) ----
-    // Giữ dưới 600 lượt/phút của bản miễn phí: tự giãn nhịp, nhớ kết quả đã tải, gặp 429 thì chờ rồi thử lại (hết giờ/ngày thì dừng, không spam).
     const OM = { budget: 350, win: [], cache: new Map(), TTL: 30 * 60 * 1000 };
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     const omUnits = (nLoc, days) => Math.ceil(nLoc * Math.max(1, days / 7));
@@ -673,7 +636,7 @@
         if (![lat0, lon0, half, stepDeg, days].every(Number.isFinite)) { status(T().fail('thông số không hợp lệ'), true); return false; }
         const lats = [], lons = [];
         for (let la = Math.max(-60, lat0 - half); la <= Math.min(60, lat0 + half) + 1e-9; la += stepDeg) lats.push(+la.toFixed(4));
-        for (let lo = lon0 - half; lo <= lon0 + half + 1e-9; lo += stepDeg) lons.push(+lo.toFixed(4)); // không wrap: liền mạch qua 180
+        for (let lo = lon0 - half; lo <= lon0 + half + 1e-9; lo += stepDeg) lons.push(+lo.toFixed(4));
         const nLa = lats.length, nLo = lons.length, total = nLa * nLo;
         const coords = []; lats.forEach((la, i) => lons.forEach((lo, j) => coords.push({ i, j, la, lo: wrapLon180(lo) })));
         const CHUNK = 100, nChunks = Math.ceil(total / CHUNK);
@@ -696,7 +659,6 @@
                     series[c * CHUNK + k] = { p: loc.hourly.pressure_msl, w: loc.hourly.wind_speed_10m };
                 });
             }
-            // 6 giờ một node, bắt đầu từ mốc 6h gần nhất không vượt quá hiện tại
             const nowMs = Date.now(), six = 6 * HOUR, t0ms = Math.floor(nowMs / six) * six;
             const idx = []; times.forEach((s, k) => { if (s * 1000 >= t0ms && ((s * 1000 - t0ms) % six === 0)) idx.push(k); });
             const at = (arr, t) => arr ? arr[idx[t]] : null;
@@ -715,7 +677,6 @@
         finally { state.busy = false; const rb = document.getElementById('fcRun'); if (rb) rb.disabled = false; }
     }
 
-    // ---- bấm vào bản đồ chọn vùng thấp -> tự tải dự báo -> tự nhập thành track ----
     const pick = { on: false, down: null };
     function pickBanner(msg, kind) {
         let b = document.getElementById('fcPickBanner');
@@ -751,7 +712,6 @@
             pickBanner(null);
             if (n > 0) { notify(T().pickDone(n)); return; }
         }
-        // lỗi: mở lại cửa sổ Forecast để thấy thông báo lỗi chi tiết
         const st = document.getElementById('fcStatus'), msg = st ? st.textContent : '';
         pickBanner(null);
         const m = document.getElementById('forecastModal'); if (m) m.style.display = 'flex';
@@ -764,16 +724,15 @@
             if (!pick.on || e.button !== 0 || !pick.down) return;
             const moved = Math.hypot(e.offsetX - pick.down.x, e.offsetY - pick.down.y) > 4;
             pick.down = null;
-            if (moved) return; // kéo bản đồ: để editor xử lý như bình thường
+            if (moved) return;
             e.stopImmediatePropagation(); e.preventDefault();
-            try { isPanning = false; hasMoved = false; if (appState.draggedPoint) appState.draggedPoint = null; } catch (_) { /* biến của editor */ }
+            try { isPanning = false; hasMoved = false; if (appState.draggedPoint) appState.draggedPoint = null; } catch (_) {   }
             pickAt(e.offsetX, e.offsetY);
         }, true);
         canvas.addEventListener('contextmenu', e => { if (pick.on) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
         document.addEventListener('keydown', e => { if (pick.on && e.key === 'Escape') { stopPick(); pickBanner(null); const m = document.getElementById('forecastModal'); if (m) m.style.display = 'flex'; } });
     }
 
-    // ---- tab File ----
     function onLocalFile(file) {
         const rd = new FileReader();
         rd.onload = () => {
@@ -786,7 +745,6 @@
         rd.readAsText(file);
     }
 
-    // ---- nhập vào Storm Log ----
     function importChecked() {
         if (typeof isBgLoaded !== 'undefined' && !isBgLoaded) { status(T().wait, true); return; }
         const geo = geoHelpers(); let n = 0;
@@ -816,7 +774,6 @@
         status(T().importedN(n));
     }
 
-    // ---- UI ----
     function setTab(tab) {
         state.tab = tab;
         document.querySelectorAll('#forecastModal .fc-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));

@@ -1,6 +1,3 @@
-// Save PNG: xuất khung nhìn hiện tại của canvas thành ảnh PNG ở độ phân giải người dùng chọn.
-// Cách làm: tạm đổi kích thước backing store của canvas + dpr toàn cục, vẽ lại đồng bộ bằng
-// drawSceneBody(), chụp bằng toBlob (ảnh được chụp ngay lập tức), rồi khôi phục như cũ.
 (function () {
     const L = (vi, en) => (typeof mergeL === 'function' ? mergeL(vi, en) : en);
     const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -15,15 +12,13 @@
     ];
 
     let modal = null;
-    let cleanBg = null;   // bản đồ nền "sạch" (người dùng chọn tay) dùng riêng cho xuất ảnh
+    let cleanBg = null;
 
-    // Mở app bằng file:// thì <img src="src/map.jpg"> bị coi là khác nguồn -> canvas bị "tainted",
-    // trình duyệt cấm toBlob. Ảnh nạp từ file người dùng chọn thì không bị.
     function bgIsTainted() {
         if (typeof isBgLoaded === 'undefined' || !isBgLoaded || cleanBg) return false;
         try {
             const c = document.createElement('canvas'); c.width = c.height = 1;
-            const x = c.getContext('2d'); x.drawImage(bgImage, 0, 0, 1, 1); x.getImageData(0, 0, 1, 1);
+            const x = c.getContext('2d'); x.drawImage(bgBitmap, 0, 0, 1, 1); x.getImageData(0, 0, 1, 1);
             return false;
         } catch (e) { return true; }
     }
@@ -32,7 +27,6 @@
         return { w: canvas.clientWidth || canvas.width / dpr, h: canvas.clientHeight || canvas.height / dpr };
     }
 
-    // Tính kích thước ảnh đầu ra theo lựa chọn; tự thu nhỏ nếu vượt giới hạn canvas của trình duyệt.
     function computeSize(presetId, customW, customH) {
         const v = viewSize();
         const p = PRESETS.find(x => x.id === presetId) || PRESETS[0];
@@ -49,33 +43,33 @@
 
     function renderToBlob(W, H, noMap) {
         const v = viewSize();
-        const s = W / v.w;                  // pixel ảnh / pixel CSS
-        const vh = H / s;                   // chiều cao khung nhìn (CSS px) tương ứng
+        const s = W / v.w;
+        const vh = H / s;
         const saved = {
             cw: canvas.width, ch: canvas.height, sw: canvas.style.width, sh: canvas.style.height,
             dpr, ox: appState.cameraOffset.x, oy: appState.cameraOffset.y
         };
         let blobPromise;
-        const savedBg = bgImage, savedHasBg = isBgLoaded;
+        const savedBg = bgBitmap, savedHasBg = isBgLoaded;
         try {
             if (noMap) isBgLoaded = false;
-            else if (cleanBg) bgImage = cleanBg;
+            else if (cleanBg) bgBitmap = cleanBg;
             canvas.style.width = v.w + 'px';
             canvas.style.height = vh + 'px';
             canvas.width = W; canvas.height = H;
             dpr = s;
-            appState.cameraOffset.y = saved.oy + (vh - v.h) / 2;   // giữ nguyên tâm khung nhìn
+            appState.cameraOffset.y = saved.oy + (vh - v.h) / 2;
             window.__tcExporting = true;
             drawSceneBody();
-            blobPromise = new Promise((res) => canvas.toBlob(res, 'image/png'));  // chụp đồng bộ
+            blobPromise = new Promise((res) => canvas.toBlob(res, 'image/png'));
         } finally {
             window.__tcExporting = false;
-            bgImage = savedBg; isBgLoaded = savedHasBg;
+            bgBitmap = savedBg; isBgLoaded = savedHasBg;
             canvas.style.width = saved.sw; canvas.style.height = saved.sh;
             canvas.width = saved.cw; canvas.height = saved.ch;
             dpr = saved.dpr;
             appState.cameraOffset.x = saved.ox; appState.cameraOffset.y = saved.oy;
-            try { drawSceneBody(); } catch (e) { /* khung kế tiếp sẽ vẽ lại */ }
+            try { drawSceneBody(); } catch (e) {   }
             requestRedraw();
         }
         return blobPromise;

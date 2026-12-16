@@ -66,6 +66,7 @@ button, select { touch-action: manipulation; -webkit-tap-highlight-color: transp
 
     /* Modal: gần full màn hình, cuộn bên trong */
     .modal-overlay { top: 0; height: 100dvh; align-items: flex-end; }
+    .modal:not(.appdlg) { height: 100dvh; align-items: flex-end; }
     .modal-box, .welcome-content, .readme-modal-content, .help-modal-content,
     .log-modal-content, .node-editor-modal-content, .natyphoon-modal-content {
         width: 100% !important; max-width: none !important; max-height: 92dvh !important;

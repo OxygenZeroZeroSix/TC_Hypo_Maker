@@ -1,42 +1,24 @@
-// Nhận diện "bão lỗi" lúc import (IBTrACS, NaTyphoon, JMA, JTWC) + báo cáo sau khi import xong.
-//
-// QUAN TRỌNG: scan() phải chạy trên DỮ LIỆU THÔ vừa đọc được, TRƯỚC hậu xử lý của importer
-// (resolvePendingTsIntensity, ép 2 node đầu = L, fillTrackEdges, fillMissingScalarNearest, finalizeTrackPoints).
-// Sau các bước đó đầu track luôn là L và gió thiếu đã được điền, nên lỗi không còn thấy được nữa.
-//
-// Lỗi nhận diện:
-//  1) start_ts / end_ts : node ĐẦU / node CUỐI đã là TS trở lên (TS, SS, CAT1..5) -> thường do dữ liệu chưa đủ.
-//  2) wind_gap          : một đoạn DÀI node liên tiếp không có gió nhưng vẫn mang nhãn TS/SS/CAT.
-//                         Nhãn L/TD/SD/REM/EX không tính (và làm đứt đoạn).
-//
-// Logic thuần (không DOM) nằm ở window.TcmBadStorm.{scan, session-less helpers}; phần báo cáo dùng DOM.
 (function (root) {
     'use strict';
 
-    // Chỉnh ngưỡng "đoạn dài" ở đây: cần ĐỒNG THỜI >= MIN_GAP_NODES node liên tiếp và >= MIN_GAP_HOURS giờ (đầu -> cuối đoạn).
     const CFG = { MIN_GAP_NODES: 4, MIN_GAP_HOURS: 18 };
 
-    const PENDING_TS = '__PENDING_TS__'; // nhãn tạm của ibtracs.js: TS nhưng chưa có gió
+    const PENDING_TS = '__PENDING_TS__';
     const TS_PLUS = new Set(['TS', 'SS', 'CAT1', 'CAT2', 'CAT3', 'CAT4', 'CAT5', PENDING_TS]);
-    // NATURE/TYPE thô cho biết "cấp bão" dù importer có thể hạ nhãn xuống TD khi không có gió (ATCF: TS -> TD).
     const TS_NATURES = new Set(['TS', 'TY', 'ST', 'HU', 'TC', 'SS']);
     const RANK = { TS: 1, SS: 1, CAT1: 2, CAT2: 3, CAT3: 4, CAT4: 5, CAT5: 6 };
 
     const hasWind = p => Number.isFinite(p && p.windKt) && p.windKt > 0;
     const natureOf = p => String((p && p.nature) || '').trim().toUpperCase();
-    // Nhãn TS+ của 1 node thô ('' nếu không phải). PENDING -> 'TS'.
     function tsLabel(p) {
         if (!p) return '';
         const it = p.intensity;
         if (TS_PLUS.has(it)) return it === PENDING_TS ? 'TS' : it;
-        // Importer hạ TS không có gió xuống TD/L: nhưng NATURE thô vẫn nói đó là bão -> vẫn tính là mang nhãn TS.
         if (!hasWind(p) && TS_NATURES.has(natureOf(p)) && it !== 'EX' && it !== 'REM') return 'TS';
         return '';
     }
     const higher = (a, b) => ((RANK[b] || 0) > (RANK[a] || 0) ? b : a);
 
-    // points: mảng node THÔ { intensity, windKt, nature, timeMs }, theo thứ tự thời gian.
-    // Trả về { bad, issues[], n }.
     function scan(points, opts) {
         const cfg = Object.assign({}, CFG, opts || {});
         const issues = [];
@@ -64,7 +46,6 @@
         return { bad: issues.length > 0, issues, n };
     }
 
-    // ---------------- báo cáo ----------------
     const TEXT = {
         vi: {
             title: 'Báo cáo bão lỗi',
@@ -95,12 +76,10 @@
         return String(issue.type);
     }
 
-    // 1 lượt import = 1 session: importer gọi add() cho từng bão đã qua bộ lọc, xong thì gọi report().
     function session() {
         const items = [];
         return {
             items,
-            // info: { name, id }; scan: kết quả scan(); skipped: true nếu KHÔNG import vì bật "không import bão lỗi".
             add(info, sc, skipped) {
                 if (!sc || !sc.bad) return false;
                 items.push({ name: String((info && info.name) || ''), id: String((info && info.id) || ''), issues: sc.issues, skipped: !!skipped });
@@ -148,7 +127,7 @@
         modal.querySelector('#badStormCopy').onclick = e => {
             const btn = e.currentTarget, txt = toText(items, lang);
             const done = () => { btn.textContent = x.copied; };
-            try { navigator.clipboard.writeText(txt).then(done, () => {}); } catch (_) { /* không có clipboard: bỏ qua */ }
+            try { navigator.clipboard.writeText(txt).then(done, () => {}); } catch (_) {   }
         };
         modal.style.display = 'flex';
     }

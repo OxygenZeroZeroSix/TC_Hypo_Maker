@@ -1,12 +1,3 @@
-// Bảng tiến trình + báo cáo kết quả cho import hàng loạt (IBTrACS, NaTyphoon). Nằm hoàn toàn trong app.
-//   const run = TcmBulkRun.start({ total, lang: () => 'vi'|'en' });
-//   run.step(i, tên)      // đang xử lý bão thứ i (1..total)
-//   run.record({ name, id, year, status, maxWind, minPres, cls, reason })
-//        status: 'imported' | 'filtered' (không khớp bộ lọc) | 'bad_skipped' (bão lỗi, bị bỏ) | 'failed'
-//        bad: true nếu bão lỗi nhưng vẫn import (chỉ để thống kê)
-//   run.cancelled         // người dùng bấm Dừng -> importer thoát vòng lặp rồi gọi finish()
-//   run.finish()          // chuyển sang màn BÁO CÁO (lọc theo trạng thái, xem lý do từng bão, Copy)
-// Phần thuần (không DOM): summarize / explain / toText -> test/bulk-run.test.js.
 (function (root) {
     'use strict';
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -38,7 +29,6 @@
     };
     const L = lang => TEXT[lang === 'en' ? 'en' : 'vi'];
 
-    // ---------- phần thuần ----------
     function summarize(records) {
         const s = { total: 0, imported: 0, filtered: 0, bad_skipped: 0, failed: 0, badImported: 0 };
         for (const r of records || []) {
@@ -48,8 +38,6 @@
         }
         return s;
     }
-    // Vì sao bão st = { year, maxWind, minPres, scheme } bị bộ lọc f loại? -> mảng chữ (rỗng nếu khớp).
-    // BF = TcmBulkFilter (truyền vào để test độc lập).
     function explain(st, f, BF, lang) {
         const x = L(lang), out = [];
         if (!f || !BF) return out;
@@ -78,7 +66,6 @@
     }
     const fmtDur = sec => { sec = Math.max(0, Math.round(sec)); return sec >= 60 ? Math.floor(sec / 60) + ' phút ' + (sec % 60) + ' giây' : sec + ' giây'; };
 
-    // ---------- giao diện ----------
     function injectStyle() {
         if (typeof document === 'undefined' || !document.head || document.getElementById('bulk-run-style')) return;
         const s = document.createElement('style'); s.id = 'bulk-run-style';
@@ -115,7 +102,7 @@
         modal = document.createElement('div');
         modal.className = 'modal brun'; modal.style.display = 'flex';
         document.body.appendChild(modal);
-        function paint() { if (!modal || raf) return; raf = setTimeout(() => { raf = 0; draw(); }, 60); } // gộp nhiều lần cập nhật liên tiếp thành 1 lần vẽ
+        function paint() { if (!modal || raf) return; raf = setTimeout(() => { raf = 0; draw(); }, 60); }
         const chip = (k, label, n, isTab) => `<span class="brun-chip brun-${k}${isTab ? ' tab' : ''}${isTab && tab === k ? ' on' : ''}" data-tab="${isTab ? k : ''}">${esc(label)}<b>${n}</b></span>`;
         function draw() {
             if (!modal) return;
@@ -145,7 +132,7 @@
             modal.querySelectorAll('[data-act="close"]').forEach(b => b.onclick = () => { api.close(); if (opts.onClose) opts.onClose(); });
             modal.querySelectorAll('.brun-chip.tab').forEach(c => c.onclick = () => { tab = c.dataset.tab; draw(); });
             const cp = modal.querySelector('[data-act="copy"]');
-            if (cp) cp.onclick = () => { try { navigator.clipboard.writeText(toText(records, lang())).then(() => { cp.textContent = x.copied; }, () => { }); } catch (_) { /* không có clipboard */ } };
+            if (cp) cp.onclick = () => { try { navigator.clipboard.writeText(toText(records, lang())).then(() => { cp.textContent = x.copied; }, () => { }); } catch (_) {   } };
         }
         draw();
         return api;

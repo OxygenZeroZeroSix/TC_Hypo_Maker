@@ -1,13 +1,4 @@
 
-        // Tính năng "Smooth Color Blend (Track Line)" kiểu CanvasGradient áp cho
-        // MỌI đoạn đã bị bỏ (perf + độ phức tạp không đáng). Vẫn còn 1 gradient
-        // cục bộ, rẻ hơn nhiều: chỉ tại các đoạn nối THỰC SỰ đổi màu (xem vòng
-        // lặp bên dưới) để chuyển màu mượt qua "nửa đoạn" thay vì cắt cứng —
-        // không phải gradient toàn tuyến. getBlendedIntensityColor() (canvas-core.js)
-        // vẫn được dùng để blend màu mượt.
-
-        // Độ dày polyline (Settings > Track & Polyline > Look): hệ số nhân lên độ dày gốc (2px, hoặc 3.5px khi track đang chọn).
-        // Nét đứt cũng nhân cùng hệ số để hình dạng nét đứt giữ nguyên tỉ lệ khi đường dày lên / mỏng đi.
         function getPolyWidthMul() {
             const m = Number(appState.polyWidth);
             return (Number.isFinite(m) && m > 0) ? m : 1;
@@ -19,14 +10,10 @@
             const k = getPolyWidthMul();
             if (style === 'short') return [3 * k, 6 * k];
             if (style === 'ex') return [10 * k, 7 * k];
-            if (style === 'forecast') return [];   // đường dự báo: nét liền
+            if (style === 'forecast') return [];
             return [];
         }
 
-        // Forecast is a visual class, not an intensity class:
-        // whenever isDashed=true the stroke MUST be white, regardless of
-        // smooth-color mode. This keeps forecast from being recolored by
-        // intensity interpolation.
         function drawForecastSegment(pA, pB, isActive, mapW) {
             drawSegmentWrapped(
                 pA,
@@ -38,16 +25,6 @@
             );
         }
 
-        // pastPts/forecastPts/unwrapped for Smooth Track are no longer rebuilt
-        // here at all. redrawScene() (scene-render.js) already unwraps +
-        // splines + rewraps every visible track once per invalidation to build
-        // its forecast cone/swath, and now hands the same split, subsampled
-        // geometry to this function via `precomputed` — so a track's spline is
-        // computed exactly once per change, not once for the cone and again
-        // for the line. See the comment above `lineForecastPts` in
-        // scene-render.js for the full story. `precomputed` is only absent
-        // for call sites that don't go through redrawScene's per-track cache;
-        // those fall back to the old direct-points (non-smooth) path below.
         function drawTrackLines(track, isActive, mapW) {
             const pastPoints = track.pastPoints || [];
             const futurePoints = track.futurePoints || [];
@@ -65,7 +42,6 @@
                 }
             }
 
-            // The connector is part of the forecast visual: white + dashed.
             if (pastPoints.length > 0 && futurePoints.length > 0) {
                 drawForecastSegment(pastPoints[pastPoints.length - 1], futurePoints[0], isActive, mapW);
             }
@@ -77,32 +53,6 @@
             }
         }
 
-        // Nhánh nón dự báo phụ (tạo bằng shift+chuột phải lúc đặt điểm — xem
-        // addForecastBranchWithPoint trong editor.js).
-        //
-        // Gốc nón = điểm quá khứ cuối cùng, hoặc nếu track không có track quá
-        // khứ thì dùng điểm dự báo đầu tiên (khớp với getConeOriginPoint bên
-        // editor.js) để track chỉ toàn điểm dự báo vẫn tách nhánh vẽ được.
-        //
-        // FIX: việc "mờ đi để phân biệt nhánh chưa chọn" giờ CHỈ áp dụng cho
-        // phần nón/fill (xem extraConePaths + coneInactiveOpacity trong
-        // scene-render.js) — line và node của mọi nhánh luôn vẽ rõ, để vẫn
-        // dễ nhìn thấy và bấm chọn chính xác các điểm của nhánh chưa chọn.
-        //
-        // FIX: nhánh phụ trước đây LUÔN vẽ thẳng, bất kể Curved Spline bật hay
-        // tắt. Giờ khi bật Curved, nhánh phụ cũng chạy qua spline giống nhánh
-        // chính (buildSmoothedBranchGeometry — canvas-core.js).
-        //
-        // FIX #2: lúc mới thêm Curved cho nhánh phụ, đoạn vẽ line lặp qua từng
-        // MẪU nhỏ trên đường cong và gọi drawForecastSegment (= 1 beginPath +
-        // 1 stroke RIÊNG) cho mỗi mẫu. ctx.setLineDash() bắt đầu lại từ offset 0
-        // ở MỖI lần stroke() — mẫu nào cũng ngắn hơn 1 đoạn nét đứt (5px) nên
-        // luôn rơi đúng vào phần "nét", không bao giờ chạm phần "khoảng trống"
-        // → nhìn như liền mạch. Nhánh chính không dính lỗi này vì nó dùng
-        // drawSmoothPolyline (gom nhiều mẫu liên tiếp vào 1 Path2D rồi stroke()
-        // MỘT LẦN — dash chạy liên tục xuyên suốt). Sửa bằng cách áp dụng đúng
-        // kiểu gom-path-rồi-stroke-một-lần đó cho nhánh phụ (drawDashedPolyline
-        // bên dưới), thay vì stroke từng mẫu một.
         function drawDashedPolyline(pts, isActive, mapW) {
             if (!pts || pts.length < 2) return;
             const width = getPolyLineWidth(isActive);
@@ -117,7 +67,6 @@
             let batchStartDist = 0;
             const flush = () => {
                 if (path) {
-                    // drawLine() (qua drawSegmentWrapped) xoá dash sau mỗi lần vẽ -> cài lại.
                     ctx.strokeStyle = '#FFFFFF';
                     ctx.lineWidth = width;
                     ctx.setLineDash(getCanvasDashArray('forecast'));
@@ -134,9 +83,6 @@
                 const segStart = dist;
                 dist += Math.hypot(segDx, p2.y - p1.y);
                 if (wraps) {
-                    // Băng qua mép bản đồ: flush đoạn đang gom, vẽ riêng đoạn
-                    // cắt-nối này qua đường cũ (vẫn đúng, chỉ dash bị reset tại
-                    // đúng chỗ nối mép bản đồ — hiếm gặp, không đáng kể).
                     flush();
                     drawSegmentWrapped(p1, p2, '#FFFFFF', width, 'forecast', mapW, segStart);
                     continue;
@@ -167,7 +113,6 @@
             }
         }
 
-        // Hook LOD/culling cho đống node (hiện chưa dùng: trả về null = vẽ đủ mọi node).
         function getEditNodeCullProfile() {
             return null;
         }
@@ -180,8 +125,6 @@
                 if (Array.isArray(track.futureBranches)) {
                     for (const branch of track.futureBranches) {
                         if (!Array.isArray(branch)) continue;
-                        // Node của nhánh chưa chọn KHÔNG bị làm mờ nữa (xem
-                        // drawExtraForecastBranches) — chỉ phần nón/fill mờ đi.
                         for (let p of branch) drawNode(p, false, p === appState.draggedPoint, isActiveTrack, p === appState.activeNodeRef, p === appState.hoverNodeRef);
                     }
                 }
@@ -197,8 +140,6 @@
                 const isActiveNode = p === appState.activeNodeRef;
                 const isHovered = p === appState.hoverNodeRef;
 
-                // Screen-space grid key. At low zoom, points closer than ~cellPx
-                // occupy the same visual bucket and do not all need to be painted.
                 const gx = Math.floor(p.x / cellWorld);
                 const gy = Math.floor(p.y / cellWorld);
                 const key = gx + ':' + gy;
@@ -250,7 +191,7 @@
         function drawNode(point, isPast, isBeingDragged, isActiveTrack, isActiveNode, isHovered) {
             const config = INTENSITY_CONFIG[getNodeWikiIntensity(point)] || INTENSITY_CONFIG['UNK'] || { color: '#C0C0C0' };
             const status = getNodeWikiStatus(point);
-            const nk = (Number(appState.nodeScale) > 0 ? Number(appState.nodeScale) : 1);   // độ to node (Settings)
+            const nk = (Number(appState.nodeScale) > 0 ? Number(appState.nodeScale) : 1);
             let size = (isBeingDragged || isHovered ? 7 : 5) * nk;
             if (!isActiveTrack) size *= 0.8;
 

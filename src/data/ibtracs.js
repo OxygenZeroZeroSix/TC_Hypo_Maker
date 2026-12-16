@@ -1,22 +1,17 @@
-// NCICS IBTrACS historical best-track importer.
-// Follows the actual NCICS navigation flow:
-// browse-year-basin -> YearBasin-YYYY -> storm detail -> Position and Intensity Table.
 (function () {
     'use strict';
 
-    const PENDING_TS_INTENSITY = '__PENDING_TS__'; // TS không có dữ liệu gió: chờ lấy cường độ từ node kế tiếp
+    const PENDING_TS_INTENSITY = '__PENDING_TS__';
 
     const NCICS_ROOT = 'https://ncics.org/ibtracs/index.php';
     const YEAR_PAGE = year => `${NCICS_ROOT}?name=YearBasin-${encodeURIComponent(year)}`;
     const BASINS = ['NA', 'EP', 'WP', 'NI', 'SI', 'SP'];
-    const BF = window.TcmBulkFilter; // bộ lọc import hàng loạt (bulk-filter.js)
+    const BF = window.TcmBulkFilter;
     const BASIN_NAMES = {
         vi: { NA: 'Bắc Đại Tây Dương', EP: 'Đông Thái Bình Dương', WP: 'Tây Bắc Thái Bình Dương', NI: 'Bắc Ấn Độ Dương', SI: 'Nam Ấn Độ Dương', SP: 'Nam Thái Bình Dương' },
         en: { NA: 'Northern Atlantic', EP: 'Eastern Pacific', WP: 'Western Pacific', NI: 'Northern Indian', SI: 'Southern Indian', SP: 'Southern Pacific' }
     };
 
-    // Toàn bộ chữ trong modal này theo appState.currentLang (đồng bộ với phần còn lại
-    // của app), thay vì để cố định 1 câu trộn lẫn Anh/Việt như trước.
     const IBT_TEXT = {
         vi: {
             btnLabel: 'IBTrACS',
@@ -104,18 +99,16 @@
 
     let currentStorms = [];
     let selectedStorm = null;
-    let lastStatus = null; // { fn: tx => string, error: bool } — để render lại đúng chữ khi đổi ngôn ngữ
-    const importedSids = new Set(); // các storm đã Import trong phiên modal đang mở, để hiện tag "Đã nhập"
-    const outcomes = new Map();     // sid -> { status, maxWind } kết quả lần import hàng loạt gần nhất (hiện tag lý do ngay trên dòng bão)
-    const checkedSids = new Set(); // các storm đang được tick chọn để nhập nhiều (multi-import)
-    let isBulkImporting = false; // chặn bấm Nhập/Tìm bão/tick chọn khi đang nhập tuần tự
-    let bulk = null, bulkSeq = 0; // controller bộ lọc hàng loạt + số thứ tự lần tải (bỏ kết quả cũ)
+    let lastStatus = null;
+    const importedSids = new Set();
+    const outcomes = new Map();
+    const checkedSids = new Set();
+    let isBulkImporting = false;
+    let bulk = null, bulkSeq = 0;
     const bulkOn = () => !!(bulk && bulk.filter.on);
-    // ----- Số JMA (vd 202412) -> trường phụ "Number" (Extra Names) -----
     const JMA_NUM_KEY = 'ibtracsJmaNumber';
     const jmaNumOn = () => { const el = document.getElementById('ibtracsJmaNum'); if (el) return !!el.checked; try { return localStorage.getItem(JMA_NUM_KEY) !== '0'; } catch (e) { return true; } };
     let jmaFailShown = false;
-    // Kiểm tra chéo với JMA; lỗi mạng KHÔNG làm hỏng import (trả null, báo 1 lần mỗi phiên modal).
     async function lookupJmaNumber(points) {
         if (!window.TcmJmaNumber || !window.TcmJmaNumber.hasSource()) return null;
         try { const r = await window.TcmJmaNumber.lookup(points); return r ? r.number : null; }
@@ -125,7 +118,6 @@
             return null;
         }
     }
-    // Tìm trường phụ tên "Number" (không phân biệt hoa/thường); chưa có thì tạo mới với cài đặt mặc định. Có rồi thì GIỮ NGUYÊN cài đặt.
     function ensureNumberField() {
         if (typeof appState === 'undefined') return null;
         const fields = appState.extraNameFields || (appState.extraNameFields = []);
@@ -147,7 +139,7 @@
     }
     const basinScheme = () => { const el = document.getElementById('ibtracsBasin'); return el ? el.value : 'WP'; };
     const pageCache = new Map();
-    const deadHosts = new Set(); // proxy đã lỗi trong phiên, không thử lại
+    const deadHosts = new Set();
 
     function esc(s) {
         return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -157,9 +149,6 @@
     function parseTime(v, previousMs = null) {
         const s = clean(v);
         if (!s) return null;
-        // NCICS prints the first observation of a day with the full date,
-        // then uses time-only values (03:00:00, 06:00:00, ...) until the
-        // next date row. Reconstruct those timestamps from the previous row.
         if (/^\d{2}:\d{2}(?::\d{2})?$/.test(s)) {
             if (!Number.isFinite(previousMs)) return null;
             const d = new Date(previousMs);
@@ -180,11 +169,6 @@
         return m ? Number(m[0]) : null;
     }
 
-    // Điền giá trị hợp lệ GẦN NHẤT (trước hoặc sau, ưu tiên khoảng cách index
-    // ngắn hơn) vào mỗi điểm đang thiếu `key`, dùng chung cho windKt/pressureMb
-    // sau khi các sentinel "0 = không có dữ liệu" đã bị lọc thành undefined ở
-    // rowToPoint(). Nếu cả track không có nổi 1 điểm hợp lệ, giữ nguyên
-    // undefined ở mọi điểm (không có gì để lấy).
     function fillMissingScalarNearest(pts, key, sourceKey) {
         const n = pts.length;
         const prevVal = new Array(n).fill(null);
@@ -209,15 +193,6 @@
         }
     }
 
-    // NCICS không set CORS header nên trình duyệt sẽ chặn fetch trực tiếp từ 1 origin
-    // khác. Thứ tự thử, dùng CHUNG cho MỌI người truy cập app (không phải chỉ máy dev):
-    //   1) Cloudflare Worker riêng của app (AppConfig.NCICS_PROXY_URL) — nếu đã deploy,
-    //      đây là lựa chọn ổn định nhất vì không chia sẻ quota với người dùng proxy công
-    //      cộng khác. Xem cloudflare-worker/README.md để deploy (free, ~2 phút).
-    //   2) server.js local (chỉ có tác dụng khi tự chạy trên localhost khi dev).
-    //   3) Các public CORS proxy (miễn phí, không cần đăng ký) — luôn có sẵn nhưng có
-    //      thể chậm/quá tải vì dùng chung với rất nhiều app khác trên Internet.
-    //   4) Thử thẳng URL gốc, phòng khi NCICS bật CORS trong tương lai.
     const PUBLIC_CORS_PROXIES = [
         u => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
         u => `https://corsproxy.io/?url=${encodeURIComponent(u)}`,
@@ -237,10 +212,10 @@
         const candidates = [];
         const sharedProxy = (window.AppConfig && AppConfig.NCICS_PROXY_URL || '').trim();
         if (sharedProxy) {
-            candidates.push(`${sharedProxy.replace(/\/+$/, '')}/?url=${encodeURIComponent(url)}`); // worker dùng chung cho mọi user
+            candidates.push(`${sharedProxy.replace(/\/+$/, '')}/?url=${encodeURIComponent(url)}`);
         }
         PUBLIC_CORS_PROXIES.forEach(build => candidates.push(build(url)));
-        candidates.push(url); // thử trực tiếp lần cuối
+        candidates.push(url);
 
         let lastErr = null;
         for (const candidate of candidates) {
@@ -256,7 +231,7 @@
                 return text;
             } catch (e) {
                 lastErr = e;
-                deadHosts.add(host); // lần sau trong phiên này bỏ qua nấc này
+                deadHosts.add(host);
             } finally {
                 t.clear();
             }
@@ -264,18 +239,12 @@
         throw new Error(`Không tải được trang NCICS qua bất kỳ proxy nào (đã thử ${candidates.length} cách). ${lastErr?.message || ''}`);
     }
 
-    // NCICS does not expose a documented JSON API. We intentionally parse the
-    // links from its YearBasin HTML rather than inventing an endpoint.
     function parseYearPage(html, year) {
         const doc = new DOMParser().parseFromString(html, 'text/html');
         const anchors = [...doc.querySelectorAll('a[href]')];
         const storms = [];
-        // Trang NCICS luôn hiển thị tên vùng biển bằng tiếng Anh (Northern Atlantic,
-        // Western Pacific...) bất kể app đang ở ngôn ngữ nào — nên PHẢI so khớp bằng
-        // bộ tên tiếng Anh cố định, không phụ thuộc appState.currentLang.
         const basinLabels = Object.values(BASIN_NAMES.en).map(clean);
 
-        // Find the year/basin table by looking for the six basin headers.
         let basinTable = null;
         let basinHeaderRow = null;
         for (const table of doc.querySelectorAll('table')) {
@@ -303,7 +272,6 @@
             const name = clean(a.textContent) || sid;
             let basin = null;
 
-            // Prefer the exact column from YearBasin-YYYY.
             const cell = a.closest('td,th');
             const row = cell?.parentElement;
             if (row && basinTable?.contains(row)) {
@@ -379,11 +347,6 @@
         return rows;
     }
 
-    // IBTrACS WMO_WIND is deliberately NOT homogenized: each WMO agency
-    // reports using its native averaging period.  Normalize it to a 1-minute
-    // sustained wind before deriving the app's Saffir-Simpson category.
-    // The factors below follow published IBTrACS/WMO practice: 10-min -> 1-min
-    // ~1.1359, 3-min -> 1-min ~1.0302, 2-min -> 1-min ~1.01.
     const WMO_WIND_TO_1MIN = Object.freeze({
         '1': 1, '1MIN': 1, '1-MIN': 1,
         '2': 1.01, '2MIN': 1.01, '2-MIN': 1.01,
@@ -420,19 +383,9 @@
         const nature = clean(r.NATURE).toUpperCase();
         if (nature === 'ET' || nature === 'EX') return 'EX';
         if (nature === 'DS') return 'LOW';
-        // USA WIND is already the 1-minute sustained wind used by the
-        // Saffir-Simpson categories. Prefer it over WMO WIND so imported
-        // 3-hour/interpolated nodes do not alternate between USA and WMO
-        // averaging conventions (the CAT4/CAT5 "zebra" effect).
         const usaWind = firstNumber(r.USA_WIND);
         const normalized = normalizeWmoWindTo1MinKt(r.WMO_WIND, r.WMO_AGENCY);
         const wind = usaWind ?? normalized.windKt;
-        // Subtropical systems (IBTrACS NATURE=SS) are their own categories
-        // in this app (SD/SS, see config.js's INTENSITY_CONFIG) rather than
-        // being folded into the tropical TD/TS ladder below — IBTrACS's
-        // NATURE field doesn't split subtropical by intensity itself, so we
-        // use the same 34 kt threshold as the tropical TD/TS split to pick
-        // SD vs SS.
         if (nature === 'SS') return (wind != null && wind >= 34) ? 'SS' : 'SD';
         if (wind != null) {
             if (wind >= 137) return 'CAT5';
@@ -451,7 +404,6 @@
     function nmToPixels(nm, lat) {
         if (!Number.isFinite(nm) || nm <= 0 || !isBgLoaded || !bgImage.width) return 0;
         const pxPerDegLat = bgImage.height / 180;
-        // Equirectangular: 1 nm = 1/60 độ vĩ độ, cố định theo vĩ độ -> không cosLat.
         return nm / 60 * pxPerDegLat;
     }
 
@@ -460,8 +412,6 @@
         return nums.length ? nums.reduce((a,b) => a+b, 0) / nums.length : 0;
     }
 
-    // Ô bán kính có đúng 4 số -> 4 góc phần tư [NE, SE, SW, NW] (hải lý); ngược lại null
-    // (khi đó dùng trung bình đối xứng như cũ).
     function quadsFromText(v) {
         const nums = String(v ?? '').match(/\d+(?:\.\d+)?/g)?.map(Number).filter(Number.isFinite) || [];
         return (nums.length === 4 && nums.some(n => n > 0)) ? nums : null;
@@ -475,27 +425,15 @@
         if (!world) return null;
         const wmo = normalizeWmoWindTo1MinKt(r.WMO_WIND, r.WMO_AGENCY);
         const usaWind = firstNumber(r.USA_WIND);
-        // Prefer USA WIND for the app's primary wind value. It is the
-        // 1-minute sustained wind used by the US/SSHS scale and avoids the
-        // alternating WMO-vs-USA averaging convention seen as CAT4/CAT5
-        // striping on otherwise smooth tracks. WMO remains the fallback.
         const normalizedWind = usaWind ?? wmo.windKt;
         const windSource = (usaWind != null || wmo.windKt != null) ? 'IBTRACS' : undefined;
-        // 4 góc phần tư (NE, SE, SW, NW) cho 34/50/64 kt, chỉ giữ ngưỡng mà gió đã đạt.
         const rq = {}, rqSrc = {};
         [[34, r.USA_R34], [50, r.USA_R50], [64, r.USA_R64]].forEach(([kt, txt]) => {
             if (!Number.isFinite(normalizedWind) || normalizedWind < kt) return;
             let q = quadsFromText(txt);
-            if (!q) { const v = radiusFromText(txt); if (v > 0) q = [v, v, v, v]; } // chỉ có 1 số trung bình -> 4 góc bằng nhau
+            if (!q) { const v = radiusFromText(txt); if (v > 0) q = [v, v, v, v]; }
             if (q) { rq[kt] = q.map(nm => nmToPixels(nm, lat)); rqSrc[kt] = q.map(n => n > 0 ? 'IBTRACS' : undefined); }
         });
-        // 0 hPa / 0 kt in either IBTrACS pressure/wind column is not a real
-        // reading (no storm has zero central pressure or zero wind) — some
-        // agency feeds use 0 as their own missing-data placeholder alongside
-        // blank fields. firstNumber()/Number.isFinite() alone can't tell that
-        // apart from a genuine value, so treat an exact 0 the same as "not
-        // present" here, at the single point every downstream reader
-        // (analysis stats, HUD, PMin/peak-wind display) pulls from.
         const rawPressureMb = firstNumber(r.WMO_PRES) ?? firstNumber(r.USA_PRES);
         const pressureMb = (rawPressureMb === 0) ? undefined : rawPressureMb;
         const finalWindKt = (Number.isFinite(normalizedWind) && normalizedWind !== 0) ? normalizedWind : undefined;
@@ -514,29 +452,17 @@
             pressureMb,
             pressureSource: Number.isFinite(pressureMb) ? 'IBTRACS' : undefined,
             nature: clean(r.NATURE),
-            // Category is derived from USA WIND first, with normalized WMO
-            // wind only as fallback. USA_SSHS is intentionally not copied
-            // directly, keeping the app's category logic centralized.
             categorySource: (usaWind != null || wmo.windKt != null) ? 'IBTRACS_DERIVED' : 'IBTRACS_DERIVED',
             ibtracsTime: new Date(timeMs).toISOString()
         };
     }
 
-    // Thang bậc dùng để nội suy cường độ cho chuỗi node TS liên tiếp thiếu dữ liệu gió.
-    // Thứ tự phải khớp với "rank" tăng dần trong AppConfig.INTENSITY_CONFIG (bỏ qua EX/REM vì không nằm trên thang leo thang này).
     const INTENSITY_SCALE = ['LOW', 'TD', 'TS', 'CAT1', 'CAT2', 'CAT3', 'CAT4', 'CAT5'];
     function scaleIndex(code) {
         const i = INTENSITY_SCALE.indexOf(code);
         return i === -1 ? 0 : i;
     }
 
-    // Duyệt points theo thời gian, gom từng chuỗi (run) node liên tiếp đang PENDING_TS_INTENSITY,
-    // rồi:
-    //  - Nếu có cả node đã biết trước run VÀ sau run: chia đều/nội suy dần cường độ theo bậc
-    //    từ giá trị trước tới giá trị sau (vd TS -> ... -> CAT5 sẽ tăng dần qua từng node,
-    //    không nhảy thẳng lên CAT5 hết).
-    //  - Nếu chỉ có node sau (run nằm ở đầu track): lấy nguyên cường độ của node sau.
-    //  - Nếu không có node sau (run nằm ở cuối track): toàn bộ về 'LOW' (L).
     function resolvePendingTsIntensity(points) {
         let i = 0;
         while (i < points.length) {
@@ -563,16 +489,6 @@
         }
     }
 
-    // NCICS chỉ ghi WMO_AGENCY trên node synop chính thức (★); các node được
-    // NCICS tự nội suy 3h (giữa 2 node synop) luôn để trống cột này. Nếu để
-    // trống thì normalizeWmoWindTo1MinKt() coi là "không rõ hệ số" và KHÔNG
-    // nhân hệ số quy đổi 10-phút -> 1-phút, trong khi node ★ liền kề (có
-    // agency) lại bị nhân hệ số đó -> gió/áp của node nội suy bị lệch thấp
-    // có hệ thống so với 2 node thật xung quanh, kéo category rơi xuống hẳn
-    // 1 bậc (VD CAT4 xen giữa CAT5 thật) dù bão đang tăng cường đều. Đây là
-    // nguyên nhân chính khiến track có màu chấm nhảy CAT4/CAT5 liên tục sau
-    // khi import. Fix: lan truyền agency gần nhất (trước rồi tới sau) cho
-    // các node đang bị trống, để cả track dùng CHUNG 1 hệ số quy đổi.
     function fillBlankAgency(rows) {
         let last = '';
         for (const r of rows) {
@@ -586,11 +502,6 @@
         }
     }
 
-    // Một số bản ghi IBTrACS lặp lại đúng một mốc giờ (nhiều cơ quan báo cùng
-    // ISO_TIME) -> sort ổn định giữ nguyên thứ tự gốc, nhưng nếu 2 dòng đó có
-    // LAT/LON khác nhau thì track sẽ "giật" qua lại tại cùng 1 thời điểm.
-    // Gộp các node trùng mốc giờ thành 1 node duy nhất (lấy trung bình toạ độ,
-    // giữ lại các trường dữ liệu khác từ node có nhiều thông tin nhất).
     function collapseDuplicateTimestamps(points) {
         const out = [];
         for (const p of points) {
@@ -600,7 +511,6 @@
                 last.lon = (last.lon + p.lon) / 2;
                 const world = geoToWorld(last.lat, last.lon);
                 if (world) { last.x = world.x; last.y = world.y; }
-                // Ưu tiên giữ các giá trị còn thiếu ở node đầu từ node trùng sau.
                 for (const k of ['windKt','pressureMb','rq','rqSrc','intensity']) {
                     if ((last[k] == null || last[k] === 0) && p[k] != null && p[k] !== 0) last[k] = p[k];
                 }
@@ -611,15 +521,10 @@
         return out;
     }
 
-    // Chuẩn hoá 1 kinh độ về [-180, 180) — dùng sau khi cộng dồn delta unwrap
-    // (xem lonDelta bên dưới) để không lệch dần ra ngoài khoảng hợp lệ.
     function wrapLon180(lon) {
         return ((((lon + 180) % 360) + 360) % 360) - 180;
     }
 
-    // Hiệu lon ngắn nhất từ `from` -> `to`, unwrap qua đường đổi ngày (180°)
-    // thay vì đi thẳng theo hiệu số học (vd 179 -> -179 phải hiểu là +2, không
-    // phải -358), để nội suy không vẽ vòng ngược qua giữa Thái Bình Dương.
     function shortestLonDelta(from, to) {
         let d = to - from;
         if (d > 180) d -= 360;
@@ -627,27 +532,9 @@
         return d;
     }
 
-    // Với các node đã khác mốc giờ nhưng lại trùng (hoặc gần như trùng) toạ độ
-    // liên tiếp nhau -> đó là do dữ liệu import bị lặp vị trí, không phải bão
-    // đứng yên thật sự trong nhiều obs liền.
-    //
-    // Cách tách: lấy TOẠ ĐỘ GỐC của cả cụm trùng (D) làm điểm neo ở giữa cụm,
-    // rồi toả đối xứng hai bên về phía node hợp lệ liền trước/liền sau theo
-    // KHOẢNG CÁCH CHỈ SỐ (không theo tỉ lệ thời gian):
-    //   - Số node trong cụm LẺ -> node chính giữa giữ nguyên đúng D, các node
-    //     càng xa giữa thì càng lệch nhiều về phía before/after.
-    //   - Số node CHẴN -> không có node nào ở đúng giữa, nên không node nào
-    //     giữ nguyên D tuyệt đối; 2 node ở giữa chỉ lệch nhẹ về mỗi phía.
-    // Với run L node (index 0..L-1 trong cụm), tâm hình học c = (L-1)/2 (có
-    // thể lẻ .5 khi L chẵn). Với mỗi node k, d = k - c (khoảng cách có dấu
-    // tới tâm), t = |d| / ((L+1)/2) (chuẩn hoá 0..gần 1). d<0 -> lệch về phía
-    // before theo tỉ lệ t; d>0 -> lệch về phía after theo tỉ lệ t; d=0 (chỉ
-    // xảy ra khi L lẻ) -> giữ nguyên D.
     function spreadOverlappingNodes(points) {
-        const EPS = 1e-6; // ~0.1m ở xích đạo, đủ chặt để chỉ bắt trùng thật
+        const EPS = 1e-6;
         const sameSpot = (a, b) => Math.abs(a.lat - b.lat) < EPS && Math.abs(a.lon - b.lon) < EPS;
-        // Áp dụng cho lat/lon 1 node: nội suy từ D (toạ độ gốc cụm) về phía
-        // `target` theo tỉ lệ t (0 = đúng D, càng gần 1 càng gần target).
         const applyOffset = (idx, t, target) => {
             const lat = points[idx].lat + (target.lat - points[idx].lat) * t;
             const lon = wrapLon180(points[idx].lon + shortestLonDelta(points[idx].lon, target.lon) * t);
@@ -659,17 +546,6 @@
         let i = 0;
         while (i < points.length) {
             let j = i + 1;
-            // So sánh THEO CHUỖI (node j với node NGAY TRƯỚC nó, j-1) thay vì
-            // luôn so với mốc đầu cụm (i) như trước. Lý do: collapseDuplicateTimestamps
-            // ở trên lấy TRUNG BÌNH toạ độ khi gộp 2 node cùng mốc giờ, nên một
-            // chuỗi node "trùng" dài (nhiều agency báo cùng vị trí qua nhiều mốc
-            // giờ liên tiếp) có thể trôi dần từng chút một — 2 node liền kề luôn
-            // cách nhau < EPS, nhưng đầu và cuối chuỗi cộng dồn lại vượt EPS.
-            // So với anchor cố định (i) làm chuỗi bị cắt sớm ngay khi trôi vượt
-            // EPS so với node ĐẦU TIÊN, để lại 1-2 node cuối chuỗi bị tách thành
-            // "cụm" riêng chỉ có 1 phần tử (L=1, không được toả ra) — đúng là
-            // trường hợp Leslie 2018: vẫn còn 2 node chồng lên nhau vì chúng rơi
-            // ở rìa 2 cụm bị cắt rời thay vì cùng 1 cụm được xử lý trọn vẹn.
             while (j < points.length && sameSpot(points[j], points[j - 1])) j++;
             const L = j - i;
             if (L > 1) {
@@ -680,50 +556,26 @@
                     const denom = (L + 1) / 2;
                     for (let k = i; k < j; k++) {
                         const d = (k - i) - c;
-                        if (d === 0) continue; // node chính giữa (L lẻ) -> giữ nguyên D
+                        if (d === 0) continue;
                         applyOffset(k, Math.abs(d) / denom, d < 0 ? before : after);
                     }
                 } else if (after && !before) {
-                    // Cụm trùng nằm ở ĐẦU track: neo node đầu tiên (k=i) giữ
-                    // nguyên D, các node sau đó trong cụm toả dần về phía
-                    // `after` — node hợp lệ gần nhất có toạ độ khác — chia đều
-                    // theo khoảng cách tới node neo (mẫu số L để node xa nhất
-                    // không trùng hẳn vào after).
                     for (let k = i + 1; k < j; k++) {
                         applyOffset(k, (k - i) / L, after);
                     }
                 } else if (before && !after) {
-                    // Cụm trùng nằm ở CUỐI track: neo node cuối cùng (k=j-1)
-                    // giữ nguyên D, các node trước đó toả dần về phía `before`
-                    // — node hợp lệ gần nhất có toạ độ khác.
                     for (let k = i; k < j - 1; k++) {
                         applyOffset(k, (j - 1 - k) / L, before);
                     }
                 }
-                // Nếu cụm trùng chiếm TOÀN BỘ track (không có before lẫn
-                // after) thì không có gì để định hướng toả ra -> giữ nguyên.
             }
             i = j;
         }
         return points;
     }
 
-    // spreadOverlappingNodes() ở trên chỉ bắt được cụm trùng LIÊN TIẾP trong
-    // mảng. Nhưng có 1 dạng trùng khác rất hay gặp ở import IBTrACS: hình
-    // "chữ V" — track đi ra 1 điểm khác hẳn (đỉnh V, do 1 agency báo lệch
-    // hoặc dao động thật của bão) rồi ngay sau đó quay lại gần đúng toạ độ
-    // trước khi rẽ. Hai node ở 2 nhánh chữ V (trước và sau đỉnh) trùng/gần
-    // trùng toạ độ nhau, nhưng KHÔNG liền kề (đỉnh V chen giữa) nên vòng lặp
-    // cụm liên tiếp coi mỗi node là 1 "cụm" riêng chỉ có 1 phần tử và bỏ qua
-    // — 2 node đó vẫn chồng lên nhau trên bản đồ.
-    //
-    // Gom node theo TOẠ ĐỘ CHÍNH XÁC (bất kể vị trí trong mảng) để bắt nốt
-    // các cặp này, rồi đẩy từng node trong cặp lệch nhẹ (t nhỏ, không phá
-    // hình dạng chữ V) về phía hàng xóm THẬT SỰ khác toạ độ gần nó nhất theo
-    // chỉ số mảng — không dùng hàng xóm ngay trong cặp (vì hàng xóm đó cũng
-    // đang ở cùng toạ độ, không tách được gì).
     function spreadNonAdjacentDuplicates(points) {
-        const NUDGE_T = 0.12; // đủ tách 2 icon, không làm lệch hẳn hình dạng V
+        const NUDGE_T = 0.12;
         const groups = new Map();
         points.forEach((p, idx) => {
             const key = `${p.lat.toFixed(6)}|${p.lon.toFixed(6)}`;
@@ -741,7 +593,6 @@
                 const before = beforeIdx >= 0 ? points[beforeIdx] : null;
                 const after = afterIdx < points.length ? points[afterIdx] : null;
                 if (!before && !after) continue;
-                // Ưu tiên hàng xóm gần hơn theo chỉ số mảng để độ lệch nhỏ nhất.
                 const useBefore = before && (!after || (idx - beforeIdx) <= (afterIdx - idx));
                 const target = useBefore ? before : after;
                 const lat = points[idx].lat + (target.lat - points[idx].lat) * NUDGE_T;
@@ -755,31 +606,23 @@
         return points;
     }
 
-    // Track import: LOW (L) CHỈ dành cho giai đoạn mới hình thành (chuỗi node LOW ở
-    // ĐẦU track, trước node nhiệt đới đầu tiên). Mọi lần suy yếu về sau (sau khi đã
-    // từng đạt TD+) đều là REM (Z). Node EX giữ nguyên EX.
     function markRemnantLows(points) {
         if (!Array.isArray(points) || points.length < 2) return;
         const isTropical = (c) => c && c !== 'LOW' && c !== 'REM' && c !== 'EX';
         let first = -1;
         for (let i = 0; i < points.length; i++) if (isTropical(points[i].intensity)) { first = i; break; }
-        if (first < 0) return;              // chưa từng đạt TD+: toàn bộ vẫn là LOW
+        if (first < 0) return;
         for (let i = first + 1; i < points.length; i++) {
             if (points[i].intensity === 'LOW') points[i].intensity = 'REM';
         }
     }
 
-    // IBTrACS có hai cột áp suất của hai cơ quan khác nhau (WMO_PRES thường chỉ có
-    // ở mốc 6h, USA_PRES có cả mốc 3h). Trộn lẫn từng dòng khiến áp suất nhảy
-    // lên xuống giữa hai nguồn. Chọn MỘT nguồn cho cả track (nguồn có nhiều giá trị
-    // hợp lệ hơn; hòa thì ưu tiên USA cho khớp với gió) rồi xóa cột còn lại,
-    // chỗ trống sẽ được fillMissingScalarNearest() lấp sau.
     function unifyPressureSource(rows) {
         const valid = (v) => { const n = firstNumber(v); return Number.isFinite(n) && n > 0; };
         const nUsa = rows.filter(r => valid(r.USA_PRES)).length;
         const nWmo = rows.filter(r => valid(r.WMO_PRES)).length;
-        if (!nUsa || !nWmo) return;   // chỉ có một nguồn: không cần làm gì
-        const key = nUsa >= nWmo ? 'WMO_PRES' : 'USA_PRES'; // cột bị loại bỏ
+        if (!nUsa || !nWmo) return;
+        const key = nUsa >= nWmo ? 'WMO_PRES' : 'USA_PRES';
         for (const r of rows) r[key] = '';
     }
 
@@ -795,23 +638,10 @@
         points = collapseDuplicateTimestamps(points);
         points = spreadOverlappingNodes(points);
         points = spreadNonAdjacentDuplicates(points);
-        // Nhận diện bão lỗi trên dữ liệu THÔ: phải chạy TRƯỚC resolvePending/ép 2 node đầu = L/điền gió thiếu bên dưới.
         const badScan = window.TcmBadStorm ? window.TcmBadStorm.scan(points) : null;
         resolvePendingTsIntensity(points);
         markRemnantLows(points);
-        // Track import NaTyphoon/IBTrACS: 2 node ĐẦU TIÊN bắt buộc là L (LOW),
-        // bất kể dữ liệu gốc tính ra Category gì. Đây chỉ là GIÁ TRỊ MẶC ĐỊNH
-        // khi import — KHÔNG khóa UI, người dùng vẫn sửa tay bình thường trong
-        // Node Editor sau đó (xem editor.js: isManualDrawnTrack() chỉ áp dụng
-        // cho track MANUAL, không áp dụng cho track import).
         for (let i = 0; i < Math.min(2, points.length); i++) points[i].intensity = 'LOW';
-        // WMO_PRES/USA_PRES/WMO_WIND/USA_WIND bằng 0 đã bị loại ở rowToPoint()
-        // (sentinel "không có dữ liệu", không phải trị số thật). Mỗi điểm
-        // thiếu giờ lấy giá trị hợp lệ GẦN NHẤT trên cùng track thay vì để
-        // trống, chỉ khi CẢ TRACK không có điểm hợp lệ nào mới giữ undefined
-        // (formatWind/formatPressure hiển thị "UNKNOWN").
-        // Hai đầu track thiếu dữ liệu: hình thành (tăng dần) / tan (giảm dần) theo
-        // cường độ node đầu/cuối, thay vì giữ phẳng giá trị node thật gần nhất.
         const edgeSeed = storm.sid || storm.name || 'storm';
         AppConfig.fillTrackEdges(points, 'windKt', 'windSource', 'wind', edgeSeed);
         AppConfig.fillTrackEdges(points, 'pressureMb', 'pressureSource', 'pressure', edgeSeed);
@@ -843,7 +673,7 @@
         const rows = tableRows(table);
         const built = buildStorm(storm, rows);
         if (!built) throw new Error(t().notEnoughData(storm.name));
-        if (jmaNumOn()) built.jmaNumber = await lookupJmaNumber(built.points); // string | null; undefined = chưa tra (tuỳ chọn đang tắt)
+        if (jmaNumOn()) built.jmaNumber = await lookupJmaNumber(built.points);
         return built;
     }
 
@@ -879,8 +709,6 @@
           </div>`;
         document.body.appendChild(modal);
         document.getElementById('ibtracsClose').onclick = closeModal;
-        // Cùng lỗi với NaTyphoon: chỉ đóng khi mousedown cũng bắt đầu trên nền mờ
-        // (layout dịch giữa mousedown/mouseup có thể biến click thành click lên overlay).
         let downOnBackdrop = false;
         modal.addEventListener('mousedown', e => { downOnBackdrop = (e.target === modal); });
         modal.onclick = e => { if (e.target === modal && downOnBackdrop) closeModal(); downOnBackdrop = false; };
@@ -891,7 +719,7 @@
             bulk.setSchemes([basinScheme()]);
             document.getElementById('ibtracsBasin').addEventListener('change', () => bulk.setSchemes([basinScheme()]));
         }
-        { // tuỳ chọn số JMA: mặc định bật, nhớ lựa chọn
+        {
             const cb = document.getElementById('ibtracsJmaNum');
             let on = true; try { on = localStorage.getItem(JMA_NUM_KEY) !== '0'; } catch (e) {}
             cb.checked = on;
@@ -900,9 +728,6 @@
         document.getElementById('ibtracsSearch').oninput = renderStormList;
         document.getElementById('ibtracsImport').onclick = importSelected;
         document.getElementById('ibtracsSelectAll').onchange = e => {
-            // Chỉ tác động tới các bão đang HIỂN THỊ (đã lọc theo ô tìm) và
-            // chưa nhập — tick "Chọn tất cả" khi đang gõ tìm không nên chọn
-            // luôn cả những bão bị ẩn khỏi danh sách.
             visibleStorms().forEach(s => {
                 if (e.target.checked) checkedSids.add(s.sid); else checkedSids.delete(s.sid);
             });
@@ -910,8 +735,6 @@
         };
     }
 
-    // Danh sách bão đang hiển thị sau khi lọc theo ô tìm kiếm — dùng chung
-    // giữa renderStormList() và "Chọn tất cả" để 2 nơi luôn khớp nhau.
     function visibleStorms() {
         const q = clean(document.getElementById('ibtracsSearch').value).toLowerCase();
         return currentStorms.filter(s => !q || s.name.toLowerCase().includes(q) || s.sid.toLowerCase().includes(q));
@@ -924,12 +747,10 @@
 
     function openModal() {
         ensureUI(); document.getElementById('ibtracsModal').style.display = 'flex';
-        if (bulkOn()) status(tx => tx.statusPressFind); else refreshStorms(); // chế độ hàng loạt: đợi người dùng nhập năm rồi bấm Tìm
+        if (bulkOn()) status(tx => tx.statusPressFind); else refreshStorms();
     }
     function closeModal() { const m = document.getElementById('ibtracsModal'); if (m) m.style.display = 'none'; }
 
-    // statusFn: hàm nhận đối tượng chữ (t()) và trả về chuỗi hiển thị — lưu lại để
-    // render đúng ngôn ngữ hiện tại mỗi khi gọi, và render lại được khi đổi ngôn ngữ.
     function status(statusFn, error = false) {
         lastStatus = { fn: statusFn, error };
         const e = document.getElementById('ibtracsStatus');
@@ -938,7 +759,6 @@
         e.classList.toggle('error', error);
     }
 
-    // Tag kết quả import hàng loạt trên dòng bão (Bị lọc · 45 kt / Bão lỗi / Lỗi tải) để biết vì sao 1 cơn không được nhập.
     function outcomeTag(sid, imported) {
         const o = outcomes.get(sid);
         if (!o || (o.status === 'imported' && imported) || !window.TcmBulkRun) return '';
@@ -969,9 +789,6 @@
         updateImportFooter();
     }
 
-    // Đồng bộ trạng thái checked/indeterminate của ô "Chọn tất cả" theo các
-    // bão đang hiển thị: tick nếu mọi bão (chưa nhập) đang hiển thị đều được
-    // chọn, gạch ngang (indeterminate) nếu chỉ một phần được chọn.
     function updateSelectAllState(visible) {
         const box = document.getElementById('ibtracsSelectAll');
         if (!box) return;
@@ -982,9 +799,6 @@
         box.indeterminate = checkedCount > 0 && checkedCount < importable.length;
     }
 
-    // Nút Import ở footer: nếu có bão đang được tick, nút sẽ nhập TẤT CẢ bão
-    // đã tick (theo đúng thứ tự trên-xuống trong currentStorms). Nếu không
-    // tick gì cả, giữ hành vi cũ: nhập bão đang xem preview (selectedStorm).
     function updateImportFooter() {
         const tx = t();
         const importBtn = document.getElementById('ibtracsImport');
@@ -1016,7 +830,6 @@
         e.innerHTML = `<b>${esc(selectedStorm.name)}</b> <span>${esc(selectedStorm.sid)}</span><br>${esc(tx.previewPoints(selectedStorm.points.length))} • ${esc(tx.previewRange(new Date(selectedStorm.startMs).toISOString(), new Date(selectedStorm.endMs).toISOString()))}<br>${esc(tx.previewMaxWind(Math.round(selectedStorm.maxWind || 0)))}<br><a href="${esc(selectedStorm.href)}" target="_blank" rel="noopener">${esc(tx.previewOpenLink)}</a>`;
     }
 
-    // Hàng loạt: tải lần lượt từng năm trong [năm đầu, năm cuối] (bỏ năm vi phạm chẵn/lẻ), gom bão của basin đang chọn, tick sẵn tất cả.
     async function refreshBulk() {
         const f = bulk.filter, basin = document.getElementById('ibtracsBasin').value;
         const years = BF.yearList(f, 1842, new Date().getUTCFullYear(), 250);
@@ -1045,7 +858,7 @@
 
     async function refreshStorms() {
         if (bulkOn()) return refreshBulk();
-        bulkSeq++; // huỷ lần tải hàng loạt đang chạy (nếu có)
+        bulkSeq++;
         const year = Number(document.getElementById('ibtracsYear').value);
         const basin = document.getElementById('ibtracsBasin').value;
         currentStorms = []; selectedStorm = null; checkedSids.clear(); outcomes.clear(); renderStormList();
@@ -1061,15 +874,9 @@
         }
     }
 
-    // Đẩy 1 storm (đã có đầy đủ points) vào appState.tracksList. Tách riêng khỏi
-    // importSelected() để dùng lại được cho cả nhập 1 bão (preview) và nhập nhiều
-    // bão liên tiếp (bulk import theo thứ tự trên-xuống).
     function addStormToState(built) {
         const points = built.points.map(p => (typeof AppConfig !== 'undefined' && AppConfig.normalizeLegacyWikiPoint)
             ? AppConfig.normalizeLegacyWikiPoint({ ...p }) : { ...p });
-        // IBTrACS carries the real observation timestamp on every imported node.
-        // Use the first valid observation as the track's visible Start time too,
-        // so Storm Log never falls back to an empty/manual date for imported tracks.
         const firstImportedTimeMs = Number.isFinite(points[0]?.timeMs)
             ? points[0].timeMs
             : Date.parse(points[0]?.ibtracsTime || '');
@@ -1112,20 +919,15 @@
         if (isBulkImporting) return;
         if (!isBgLoaded) { showNotification((typeof appState !== 'undefined' && appState.currentLang === 'vi') ? 'Hãy đợi bản đồ nền tải xong.' : 'Please wait until the background map has loaded.'); return; }
 
-        // Có bão đang được tick -> nhập TẤT CẢ theo đúng thứ tự hiển thị
-        // trên-xuống trong currentStorms (kể cả bão đã nhập trước đó, để
-        // cho phép import lại/nhập trùng nếu người dùng muốn).
         if (checkedSids.size > 0) { importCheckedSequentially(); return; }
 
         if (!selectedStorm?.points?.length) return;
-        // Bão đã xem trước khi tuỳ chọn số JMA còn tắt, nay bật rồi: tra số JMA trước, xong gọi lại chính hàm này (chưa có tác dụng phụ nào ở trên).
         if (jmaNumOn() && selectedStorm.jmaNumber === undefined && window.TcmJmaNumber && window.TcmJmaNumber.hasSource()) {
             const s0 = selectedStorm, btn0 = document.getElementById('ibtracsImport');
             if (btn0) btn0.disabled = true;
             lookupJmaNumber(s0.points).then(n => { s0.jmaNumber = n; if (selectedStorm === s0) importSelected(); else updateImportFooter(); });
             return;
         }
-        // Chế độ hàng loạt: bộ lọc gió/áp suất/phân loại áp cả khi chỉ nhập 1 bão (đường này trước đây bỏ qua bộ lọc).
         if (bulkOn() && BF.hasStatFilter(bulk.filter) && !BF.statsOk({
             year: selectedStorm.year, maxWind: selectedStorm.maxWind, scheme: basinScheme(),
             minPres: (() => { const v = selectedStorm.points.map(p => p.pressureMb).filter(x => Number.isFinite(x) && x > 0); return v.length ? Math.min(...v) : null; })()
@@ -1134,10 +936,10 @@
         const skipBad = !!(bulk && bulk.filter.skipBad);
         if (badSession && selectedStorm.badScan && selectedStorm.badScan.bad) {
             badSession.add({ name: selectedStorm.name + (selectedStorm.year ? ' (' + selectedStorm.year + ')' : ''), id: selectedStorm.sid }, selectedStorm.badScan, skipBad);
-            if (skipBad) { badSession.report(); return; } // bão lỗi + bật "không import bão lỗi": chỉ báo, không nhập
+            if (skipBad) { badSession.report(); return; }
         }
         const storm = selectedStorm;
-        isBulkImporting = true; // chặn bấm Import lần nữa khi hộp thoại đang mở
+        isBulkImporting = true;
         const plan = window.TcmImportMode ? await window.TcmImportMode.begin() : { apply() { } };
         isBulkImporting = false;
         if (!plan) return;
@@ -1149,8 +951,6 @@
         if (typeof renderLogList === 'function' && typeof logModal !== 'undefined' && logModal.style.display === 'flex') renderLogList();
         if (typeof requestRedraw === 'function') requestRedraw();
 
-        // KHÔNG đóng modal — đánh dấu bão này đã nhập và cho phép chọn bão khác để
-        // nhập tiếp mà không phải mở lại IBTrACS từ đầu.
         importedSids.add(storm.sid);
         status(tx => tx.statusImported(storm.name));
         renderStormList();
@@ -1166,10 +966,6 @@
         }
     }
 
-    // Nhập tuần tự (không song song, tránh dồn tải lên CORS proxy) mọi bão
-    // đang được tick, theo đúng thứ tự chúng xuất hiện trong currentStorms
-    // (tức là "từ trên xuống dưới" như hiển thị trong danh sách gốc, không
-    // phụ thuộc thứ tự người dùng bấm tick).
     async function importCheckedSequentially() {
         const queue = currentStorms.filter(s => checkedSids.has(s.sid));
         if (!queue.length) return;
@@ -1192,9 +988,8 @@
         }
 
         let ok = 0, fail = 0, skipped = 0;
-        const badSession = window.TcmBadStorm ? window.TcmBadStorm.session() : null; // blacklist bão lỗi của lượt import này
+        const badSession = window.TcmBadStorm ? window.TcmBadStorm.session() : null;
         const skipBad = !!(bulk && bulk.filter.skipBad);
-        // Bảng tiến trình + báo cáo nằm trong app; đóng báo cáo xong mới hiện báo cáo bão lỗi (nếu có).
         const run = window.TcmBulkRun.start({ total: queue.length, lang, onClose: () => { if (badSession) badSession.report(); } });
         outcomes.clear();
         const rec = (storm, status, built, extra) => {
@@ -1204,8 +999,6 @@
                 cls: built ? (BF.classOf(basinScheme(), built.maxWind) || '') : '' }, extra || {});
             run.record(r); outcomes.set(storm.sid, { status, maxWind: r.maxWind });
         };
-        // Tải song song (tối đa CONCURRENCY bão cùng lúc), nhưng vẫn thêm vào state
-        // đúng thứ tự trong danh sách để kết quả giống hệt nhập tuần tự.
         const CONCURRENCY = 10;
         const loads = new Array(queue.length);
         let nextToStart = 0;
@@ -1219,7 +1012,7 @@
         for (let k = 0; k < Math.min(CONCURRENCY, queue.length); k++) startNext();
         try {
             for (let i = 0; i < queue.length; i++) {
-                if (run.cancelled) break; // người dùng bấm Dừng
+                if (run.cancelled) break;
                 const storm = queue[i];
                 run.step(i + 1, storm.name);
                 status(tx => tx.statusImportingMulti(storm.name, i + 1, queue.length));
@@ -1236,7 +1029,6 @@
                         rec(storm, 'filtered', built, { reason: window.TcmBulkRun.explain(stt, bulk.filter, BF, lang()).join('; ') });
                     }
                     else if (badSession && built.badScan && built.badScan.bad && (badSession.add({ name: storm.name + (storm.year ? ' (' + storm.year + ')' : ''), id: storm.sid }, built.badScan, skipBad), skipBad)) {
-                        // Bão lỗi + đang bật "không import bão lỗi": không thêm vào app, nhưng đã ghi vào blacklist để báo lại.
                         rec(storm, 'bad_skipped', built);
                     }
                     else {
@@ -1254,13 +1046,9 @@
                     rec(storm, 'failed', null, { reason: String((e && e.message) || e) });
                 }
                 checkedSids.delete(storm.sid);
-                renderStormList(); // cập nhật tag "Đã nhập" / bỏ tick ngay sau mỗi bão, không đợi xong hết
+                renderStormList();
             }
         } finally {
-            // Luôn bật lại nút "Find storm" dù vòng lặp có lỗi bất ngờ hay
-            // không — trước đây chỉ tắt ở đầu hàm mà không có chỗ nào bật lại,
-            // nên sau khi Select all rồi Import xong, nút Find storm bị khóa
-            // vĩnh viễn.
             isBulkImporting = false;
             if (loadBtn) loadBtn.disabled = false;
         }
@@ -1269,11 +1057,9 @@
         if (typeof requestRedraw === 'function') requestRedraw();
         status(tx => tx.statusImportedMulti(ok, queue.length, fail, skipped), fail > 0 && ok === 0);
         renderStormList();
-        run.finish(); // màn báo cáo; bão lỗi được báo ngay sau khi đóng báo cáo (onClose)
+        run.finish();
     }
 
-    // Gọi từ app.js mỗi khi đổi Language trong Settings, để chữ trong modal IBTrACS
-    // (kể cả nút HUD "IBTrACS") luôn đồng bộ với ngôn ngữ đang chọn của cả app.
     window.refreshIBTracsLanguage = function () {
         const tx = t();
         if (window.ImportHub) { registerWithHub(); window.ImportHub.refresh(); }
@@ -1294,7 +1080,7 @@
         if (selectAllLabel) selectAllLabel.textContent = tx.selectAllLabel;
         if (bulk) bulk.refreshText();
         if (lastStatus) status(lastStatus.fn, lastStatus.error); else status(tx2 => tx2.statusPressFind);
-        renderStormList(); // renderStormList() -> updateImportFooter() sẽ tự đặt lại đúng chữ nút Import
+        renderStormList();
         renderPreview();
     };
 
@@ -1304,7 +1090,6 @@
         s.textContent = `.ibtracs-modal-content{width:min(720px,calc(100vw - 24px));max-width:720px}.ibtracs-note{font-size:10px;opacity:.65;margin:-4px 0 10px}.ibtracs-controls{display:grid;grid-template-columns:1fr 1fr;gap:8px}.ibtracs-search-row{display:flex;gap:6px;margin-bottom:7px}.ibtracs-search-row input{flex:1}.ibtracs-status{font-size:10px;min-height:15px;margin:4px 0}.ibtracs-status.error{color:#fca5a5}.ibtracs-select-all{display:flex;align-items:center;gap:6px;font-size:11px;opacity:.85;margin:0 2px 5px;cursor:pointer;user-select:none}.ibtracs-select-all input{width:auto;margin:0;cursor:pointer}.ibtracs-storm-list{max-height:360px;overflow:auto;display:flex;flex-direction:column;gap:4px;border:1px solid var(--input-border);border-radius:6px;padding:5px}.ibtracs-storm-item{display:flex;align-items:center;gap:7px;width:100%;padding:5px 6px;background:var(--input-bg);border:1px solid var(--input-border);border-radius:5px;color:var(--text-color)}.ibtracs-storm-item:hover,.ibtracs-storm-item.selected{border-color:var(--modal-title);background:rgba(56,189,248,.1)}.ibtracs-storm-item.checked{border-color:#4ade80}.ibtracs-storm-check{width:auto;margin:0;flex:0 0 auto;cursor:pointer}.ibtracs-storm-name-btn{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px;padding:2px 3px;background:transparent;border:none;color:var(--text-color);cursor:pointer}.ibtracs-storm-name{font-weight:700;color:var(--modal-title)}.ibtracs-imported-tag{display:inline-block;margin-left:5px;padding:1px 5px;font-size:8px;font-weight:700;border-radius:3px;background:rgba(74,222,128,.18);color:#4ade80;vertical-align:middle}.ibtracs-storm-meta{font-size:9px;opacity:.72}.ibtracs-empty{text-align:center;padding:18px 8px;opacity:.6;font-size:11px}.ibtracs-preview{min-height:36px;padding:7px 8px;margin-top:7px;border:1px solid var(--input-border);border-radius:5px;font-size:10px;line-height:1.5}.ibtracs-preview span{opacity:.6;margin-left:5px}.ibtracs-footer{display:flex;justify-content:flex-end;margin-top:9px}@media(max-width:520px){.ibtracs-controls{grid-template-columns:1fr}}`;
         document.head.appendChild(s);
     }
-    // Đăng ký vào nút Import chung (src/data/import-hub.js) thay vì tự thêm nút HUD riêng.
     function registerWithHub() {
         if (!window.ImportHub) return;
         window.ImportHub.register({
