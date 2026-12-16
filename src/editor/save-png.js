@@ -16,7 +16,7 @@
 
     let taintCache = null;
     function bgIsTainted() {
-        if (typeof isBgLoaded === 'undefined' || !isBgLoaded || cleanBg) return false;
+        if (typeof isBgLoaded === 'undefined' || !isBgLoaded || cleanBg || !bgBitmap) return false;
         if (taintCache && taintCache.bmp === bgBitmap) return taintCache.v;
         let v = false;
         try {

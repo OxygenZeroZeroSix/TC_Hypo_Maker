@@ -28,8 +28,8 @@ function parseTrackDateTimeDisplay(value) {
     return `${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}`;
 }
 
-const MAP_LEVELS = ['max', 'high', 'medium', 'low', 'verylow'];
-const MAP_NAMES = { max: 'Max', high: 'High', medium: 'Medium', low: 'Low', verylow: 'Very Low' };
+const MAP_LEVELS = ['max', 'high', 'medium', 'low', 'verylow', 'potato'];
+const MAP_NAMES = { max: 'Max', high: 'High', medium: 'Medium', low: 'Low', verylow: 'Very Low', potato: 'Potato' };
 const MAP_MODE_KEY = 'tcMapMode';
 const MAP_PROBE_KEY = 'tcMapProbe';
 
@@ -57,7 +57,21 @@ async function readJpegSize(url) {
     try {
         const res = await fetch(url, { headers: { Range: 'bytes=0-262143' } });
         if (!res.ok) return null;
-        const d = new DataView(await res.arrayBuffer());
+        const limit = 262144;
+        const reader = res.body.getReader();
+        const chunks = [];
+        let total = 0;
+        while (total < limit) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            total += value.length;
+        }
+        reader.cancel().catch(() => {});
+        const bytes = new Uint8Array(total);
+        let at = 0;
+        for (const c of chunks) { bytes.set(c, at); at += c.length; }
+        const d = new DataView(bytes.buffer);
         let p = 2;
         while (p + 9 < d.byteLength && d.getUint8(p) === 0xFF) {
             const m = d.getUint8(p + 1);
@@ -138,6 +152,17 @@ async function loadBackgroundMap(url, level, keepCamera = false) {
     lowResCanvas.width = lowResCanvas.height = 0;
 
     let loaded = null;
+    if (level === 'potato') {
+        disarmMapProbe();
+        try {
+            const size = (await readJpegSize(url)) || { width: 8192, height: 4096 };
+            await CoastRender.build(size.width, size.height);
+            loaded = { size, bitmap: null };
+        } catch (err) {
+            console.error('Không dựng được coastline:', err);
+            return;
+        }
+    }
     while (!loaded) {
         armMapProbe(level);
         try {
@@ -200,10 +225,16 @@ async function availableMapLevels() {
             return null;
         }
     }));
-    return ['max', ...found.filter(Boolean)];
+    return ['max', ...found.filter(Boolean), 'potato'];
 }
 
 function confirmMapLevel(overlay, level) {
+    if (level === 'potato') {
+        overlay.remove();
+        mapStore(MAP_MODE_KEY, level);
+        loadBackgroundMap('src/map.jpg', level);
+        return;
+    }
     const panel = document.createElement('div');
     panel.style.cssText = 'position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.75);display:flex;align-items:center;justify-content:center;padding:20px';
     const box = document.createElement('div');
@@ -263,6 +294,7 @@ async function startMap() {
         let tag = '';
         if (level === crashed) tag = vi ? ' · lần trước bị sập' : ' · crashed last time';
         else if (level === suggested) tag = vi ? ' · gợi ý' : ' · suggested';
+        else if (level === 'potato') tag = vi ? ' · không tải ảnh' : ' · no image';
         button.textContent = MAP_NAMES[level] + tag;
         button.style.cssText = `width:100%;max-width:320px;padding:14px;border-radius:8px;border:2px solid ${level === suggested ? '#38bdf8' : '#334155'};background:#1e293b;color:#fff;font-size:16px`;
         button.addEventListener('click', () => confirmMapLevel(overlay, level));

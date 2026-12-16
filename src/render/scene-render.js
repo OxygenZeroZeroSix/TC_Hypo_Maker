@@ -209,6 +209,9 @@
             });
 
             if (isBgLoaded) {
+                if (!bgBitmap) {
+                    CoastRender.draw(ctx, origW, viewL, viewR, appState.cameraZoom, appState.currentTheme === 'light');
+                } else {
                 let sourceMap = bgBitmap;
 
                 if (window.__tcExporting) {
@@ -251,6 +254,7 @@
                     }
                 }
 
+                }
                 if (typeof drawGraticule === 'function') drawGraticule(ctx, origW, origH, appState.cameraZoom, { L: viewL, T: viewT, R: viewR, B: viewB });
                 drawBasinBoundaries(ctx, origW, origH, startIdx, endIdx, appState.cameraZoom);
                 if (typeof drawParBoundary === 'function') drawParBoundary(ctx, origW, origH, startIdx, endIdx, appState.cameraZoom);
