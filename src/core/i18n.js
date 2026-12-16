@@ -5,7 +5,7 @@ window.AppI18n = (() => {
                 welcomeTitle: "Chào Mừng",
                 welcomeMsg: "Vui lòng chọn ngôn ngữ của bạn:",
 
-                hudTitle: "TC_Maker_1.5.8",
+                hudTitle: "TCM_Hypo_1.6.0",
                 hudShow: "Menu",
                 hudHide: "Ẩn",
                 lblNewTrack: "Track mới",
@@ -210,7 +210,7 @@ window.AppI18n = (() => {
                 welcomeTitle: "Welcome",
                 welcomeMsg: "Please select your preferred language:",
 
-                hudTitle: "TC_Maker_1.5.8",
+                hudTitle: "TCM_Hypo_1.6.0",
                 hudShow: "Menu",
                 hudHide: "Hide",
                 lblNewTrack: "New Track",

@@ -1,7 +1,7 @@
 {
-  "name": "tc-maker-lite",
-  "version": "1.5.8",
-  "description": "Tropical Cyclone Maker Lite - web track editor",
+  "name": "tcm-hypo",
+  "version": "1.6.0",
+  "description": "Tropical Cyclone Maker Hypo (TCM Hypo) - web track editor",
   "scripts": {
     "test": "node --test test/*.test.js",
     "start": "npx --yes serve ."

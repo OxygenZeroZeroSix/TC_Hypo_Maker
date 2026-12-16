@@ -228,21 +228,32 @@ async function availableMapLevels() {
     return ['max', ...found.filter(Boolean), 'potato'];
 }
 
-function confirmMapLevel(overlay, level) {
-    if (level === 'potato') {
+function confirmMapLevel(overlay, level, levels, suggested, crashed) {
+    const rank = lv => levels.indexOf(lv);
+    const needsWarning = level !== 'potato' && (level === crashed || rank(level) < rank(suggested));
+    if (!needsWarning) {
         overlay.remove();
         mapStore(MAP_MODE_KEY, level);
         loadBackgroundMap('src/map.jpg', level);
         return;
     }
+    const vi = appState.currentLang === 'vi';
     const panel = document.createElement('div');
     panel.style.cssText = 'position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.75);display:flex;align-items:center;justify-content:center;padding:20px';
     const box = document.createElement('div');
     box.style.cssText = 'width:100%;max-width:340px;background:#1e293b;color:#fff;border:2px solid #f59e0b;border-radius:12px;padding:20px;text-align:center';
     const title = document.createElement('h3');
-    title.textContent = '⚠ Warning';
+    title.textContent = vi ? '⚠ Lưu ý' : '⚠ Heads up';
     const text = document.createElement('p');
-    text.textContent = `You selected ${MAP_NAMES[level]}. Higher map quality uses much more memory and may crash the app on some devices. If it crashes, reload and choose a lower level.`;
+    if (level === crashed) {
+        text.textContent = vi
+            ? `Lần trước mức ${MAP_NAMES[level]} làm app bị sập trên máy này. Chọn lại có thể sập tiếp.`
+            : `${MAP_NAMES[level]} crashed the app on this device last time. Choosing it again may crash it again.`;
+    } else {
+        text.textContent = vi
+            ? `${MAP_NAMES[level]} nét hơn mức gợi ý (${MAP_NAMES[suggested]}) nên tốn nhiều bộ nhớ hơn, máy yếu có thể bị sập. Nếu sập, tải lại trang và chọn mức thấp hơn.`
+            : `${MAP_NAMES[level]} is sharper than the suggested ${MAP_NAMES[suggested]} and uses more memory, so weaker devices may crash. If it does, reload and pick a lower level.`;
+    }
     const addButton = (label, color, onClick) => {
         const button = document.createElement('button');
         button.textContent = label;
@@ -251,13 +262,13 @@ function confirmMapLevel(overlay, level) {
         box.appendChild(button);
     };
     box.append(title, text);
-    addButton('Continue', '#0284c7', () => {
+    addButton(vi ? 'Tiếp tục' : 'Continue', '#0284c7', () => {
         panel.remove();
         overlay.remove();
         mapStore(MAP_MODE_KEY, level);
         loadBackgroundMap('src/map.jpg', level);
     });
-    addButton('Go back', '#475569', () => panel.remove());
+    addButton(vi ? 'Quay lại' : 'Go back', '#475569', () => panel.remove());
     panel.appendChild(box);
     document.body.appendChild(panel);
 }
@@ -297,7 +308,7 @@ async function startMap() {
         else if (level === 'potato') tag = vi ? ' · không tải ảnh' : ' · no image';
         button.textContent = MAP_NAMES[level] + tag;
         button.style.cssText = `width:100%;max-width:320px;padding:14px;border-radius:8px;border:2px solid ${level === suggested ? '#38bdf8' : '#334155'};background:#1e293b;color:#fff;font-size:16px`;
-        button.addEventListener('click', () => confirmMapLevel(overlay, level));
+        button.addEventListener('click', () => confirmMapLevel(overlay, level, levels, suggested, crashed));
         overlay.appendChild(button);
     }
     document.body.appendChild(overlay);
