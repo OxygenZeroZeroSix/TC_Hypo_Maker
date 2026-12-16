@@ -231,7 +231,8 @@
         for (const candidate of candidates) {
             const host = candidate.replace(/^(https?:\/\/[^/?]+).*/, '$1');
             if ((deadHosts.get(host) || 0) > Date.now()) continue;
-            const t = withTimeout(PER_CANDIDATE_TIMEOUT_MS);
+            const isShared = !!sharedProxy && candidate.startsWith(sharedProxy.replace(/\/+$/, ''));
+            const t = withTimeout(isShared ? 35000 : PER_CANDIDATE_TIMEOUT_MS);
             anyTried = true;
             try {
                 const response = await fetch(candidate, { cache: 'no-store', signal: t.signal });
