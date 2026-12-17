@@ -212,7 +212,7 @@
 
     function withTimeout(ms) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(new Error(`Hết thời gian chờ (${ms}ms)`)), ms);
+        const timer = setTimeout(() => controller.abort(new Error(tcmL(`Hết thời gian chờ (${ms}ms)`, `Timed out (${ms}ms)`))), ms);
         return { signal: controller.signal, clear: () => clearTimeout(timer) };
     }
 
@@ -238,7 +238,7 @@
                 const response = await fetch(candidate, { cache: 'no-store', signal: t.signal });
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const text = await response.text();
-                if (!text || text.length < 200) throw new Error('Phản hồi rỗng hoặc không hợp lệ');
+                if (!text || text.length < 200) throw new Error(tcmL('Phản hồi rỗng hoặc không hợp lệ', 'Empty or invalid response'));
                 pageCache.set(url, text);
                 return text;
             } catch (e) {
@@ -249,7 +249,7 @@
             }
         }
         if (!anyTried) { deadHosts.clear(); return fetchText(url); }
-        throw new Error(`Không tải được trang NCICS qua bất kỳ proxy nào (đã thử ${candidates.length} cách). ${lastErr?.message || ''}`);
+        throw new Error(tcmL(`Không tải được trang NCICS qua bất kỳ proxy nào (đã thử ${candidates.length} cách). `, `Could not load the NCICS page through any proxy (tried ${candidates.length} routes). `) + (lastErr?.message || ''));
     }
 
     function parseYearPage(html, year) {

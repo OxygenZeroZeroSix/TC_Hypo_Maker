@@ -664,7 +664,7 @@
             dup: (label, name) => `Nhận diện: ${label} → "${name}" đã có trong Log rồi.`,
             fail: (label, name) => `Nhận diện: ${label} → nhập "${name}" thất bại.`,
             unknown: n => `Không nhận diện được định dạng của "${n}".\nHỗ trợ: .mtsave, JMA (bst_all), JTWC/ATCF best track (.dat), NHC HURDAT2, Wikipedia (HURDAT2 mở rộng) hoặc .zip chứa các file đó.`,
-            forecast: n => `"${n}" là dữ liệu dự báo ATCF (a-deck), không phải best track — hãy dùng nút Forecast.`,
+            forecast: n => `"${n}" là dữ liệu dự báo ATCF (a-deck), không phải best track nên không nhập được.`,
             badMtsave: n => `File .mtsave "${n}" bị lỗi, đã bỏ qua.`,
             nStorms: n => `${n} cơn`,
             skipped: (label, n) => `Còn ${n} bão ${label} chưa mở (mỗi lần chỉ mở một bảng chọn) — hãy tải lại file đó sau.`
@@ -674,7 +674,7 @@
             dup: (label, name) => `Detected: ${label} → "${name}" is already in the Log.`,
             fail: (label, name) => `Detected: ${label} → importing "${name}" failed.`,
             unknown: n => `Could not recognise the format of "${n}".\nSupported: .mtsave, JMA (bst_all), JTWC/ATCF best track (.dat), NHC HURDAT2, Wikipedia (extended HURDAT2), or a .zip of those.`,
-            forecast: n => `"${n}" is ATCF forecast data (a-deck), not a best track — use the Forecast button.`,
+            forecast: n => `"${n}" is ATCF forecast data (a-deck), not a best track, so it cannot be imported.`,
             badMtsave: n => `The .mtsave file "${n}" is invalid and was skipped.`,
             nStorms: n => `${n} storms`,
             skipped: (label, n) => `${n} ${label} storm(s) not opened (only one picker at a time) — load that file again afterwards.`

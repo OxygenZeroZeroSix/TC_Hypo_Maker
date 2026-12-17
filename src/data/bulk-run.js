@@ -64,7 +64,7 @@
         const x = L(lang), s = summarize(records);
         return x.sum(s.imported, s.total, s.filtered, s.bad_skipped, s.failed) + '\n' + (records || []).map(r => fmtRow(r, x)).join('\n');
     }
-    const fmtDur = sec => { sec = Math.max(0, Math.round(sec)); return sec >= 60 ? Math.floor(sec / 60) + ' phút ' + (sec % 60) + ' giây' : sec + ' giây'; };
+    const fmtDur = sec => { sec = Math.max(0, Math.round(sec)); return sec >= 60 ? Math.floor(sec / 60) + tcmL(' phút ', ' min ') + (sec % 60) + tcmL(' giây', ' s') : sec + tcmL(' giây', ' s'); };
 
     function injectStyle() {
         if (typeof document === 'undefined' || !document.head || document.getElementById('bulk-run-style')) return;

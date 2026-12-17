@@ -198,3 +198,9 @@ function resolveStormNameFields(pts, idx) {
     }
     return out;
 }
+
+
+// Chọn chuỗi theo ngôn ngữ đang dùng (cho thông báo lỗi/trạng thái viết trong code).
+window.tcmL = function (vi, en) {
+    return (typeof appState !== 'undefined' && appState && appState.currentLang === 'vi') ? vi : en;
+};
