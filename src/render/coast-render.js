@@ -30,56 +30,21 @@ const CoastRender = (function () {
                 fill.lineTo(px(j), bottom);
             }
             if (j !== 0) fill.lineTo(px(j), py(j));
-            if (seam) { pen = false; continue; }
+            if (seam || (poly[5] && j === 0)) { pen = false; continue; }
             if (!pen) { stroke.moveTo(px(i), py(i)); pen = true; }
             stroke.lineTo(px(j), py(j));
         }
         fill.closePath();
         return {
+            poly,
             fill,
             stroke,
             x0: (poly[0] + 1800000) * kx,
             x1: (poly[1] + 1800000) * kx,
+            y0: (900000 - poly[3]) * ky,
+            y1: (900000 - poly[2]) * ky,
             size: Math.max((poly[1] - poly[0]) * kx, (poly[3] - poly[2]) * ky)
         };
-    }
-
-    function wedgeItems(polys, w, h) {
-        const kx = w / 360 / SCALE;
-        const ky = h / 180 / SCALE;
-        const byEnd = new Map();
-        for (const key in polys) {
-            const a = polys[key][4];
-            const n = a.length >> 1;
-            for (let i = 0; i < n; i++) {
-                const j = (i + 1) % n;
-                const xi = a[2 * i], yi = a[2 * i + 1], xj = a[2 * j], yj = a[2 * j + 1];
-                if (Math.hypot(xi - xj, yi - yj) <= LONG_EDGE || yi === yj) continue;
-                const edge = { key, p: [xi, yi], q: [xj, yj] };
-                for (const end of [edge.p, edge.q]) {
-                    const id = end[0] + ',' + end[1];
-                    if (!byEnd.has(id)) byEnd.set(id, []);
-                    byEnd.get(id).push(edge);
-                }
-            }
-        }
-        const out = [];
-        byEnd.forEach((edges, id) => {
-            if (edges.length !== 2 || edges[0].key === edges[1].key) return;
-            const pts = [];
-            for (const e of edges) for (const end of [e.p, e.q]) if (end[0] + ',' + end[1] !== id) pts.push(end);
-            const apex = id.split(',').map(Number);
-            const all = [apex, pts[0], pts[1]];
-            const path = new Path2D();
-            all.forEach((pt, i) => {
-                const x = (pt[0] + 1800000) * kx, y = (900000 - pt[1]) * ky;
-                if (i === 0) path.moveTo(x, y); else path.lineTo(x, y);
-            });
-            path.closePath();
-            const xs = all.map(pt => (pt[0] + 1800000) * kx);
-            out.push({ fill: path, stroke: new Path2D(), x0: Math.min(...xs), x1: Math.max(...xs), size: 1e9 });
-        });
-        return out;
     }
 
     function build(w, h) {
@@ -89,46 +54,91 @@ const CoastRender = (function () {
             await window.StormLand.ready;
             const polys = window.StormLand.getPolygons();
             const list = [];
-            for (const key in polys) {
-                const item = buildItem(polys[key], w, h);
+            for (const poly of new Set(Object.values(polys))) {
+                const item = buildItem(poly, w, h);
                 if (item) list.push(item);
             }
-            items = list.concat(wedgeItems(polys, w, h));
+            items = list;
             worldW = w;
         })();
         built = { h, promise };
         return promise;
     }
 
+    const LOD_PX = [8, 4, 2, 1];
+    const MAX_ERROR_SCREEN_PX = 0.5;
+
+    function simplify(a, tol) {
+        const n = a.length >> 1;
+        const keep = new Uint8Array(n);
+        keep[0] = keep[n - 1] = 1;
+        for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n;
+            const edge = Math.hypot(a[2 * i] - a[2 * j], a[2 * i + 1] - a[2 * j + 1]) > LONG_EDGE
+                || Math.abs(a[2 * i]) === SEAM || Math.abs(a[2 * i + 1]) === 900000;
+            if (edge) keep[i] = keep[j] = 1;
+        }
+        const stack = [];
+        let last = 0;
+        for (let i = 1; i < n; i++) if (keep[i]) { stack.push([last, i]); last = i; }
+        while (stack.length) {
+            const [s, e] = stack.pop();
+            const x = a[2 * s], y = a[2 * s + 1], dx = a[2 * e] - x, dy = a[2 * e + 1] - y;
+            const len = dx * dx + dy * dy;
+            let far = -1, best = tol * tol;
+            for (let i = s + 1; i < e; i++) {
+                const px = a[2 * i] - x, py = a[2 * i + 1] - y;
+                const t = len ? Math.max(0, Math.min(1, (px * dx + py * dy) / len)) : 0;
+                const d = (px - t * dx) ** 2 + (py - t * dy) ** 2;
+                if (d > best) { best = d; far = i; }
+            }
+            if (far >= 0) { keep[far] = 1; stack.push([s, far], [far, e]); }
+        }
+        const out = [];
+        for (let i = 0; i < n; i++) if (keep[i]) out.push(a[2 * i], a[2 * i + 1]);
+        return out.length >= 6 ? out : a;
+    }
+
+    function atLevel(it, level) {
+        if (level < 0) return it;
+        if (!it.lods) it.lods = [];
+        if (!it.lods[level]) {
+            const tol = LOD_PX[level] * 360 * SCALE / worldW;
+            const poly = it.poly.slice();
+            poly[4] = simplify(it.poly[4], tol);
+            it.lods[level] = buildItem(poly, worldW, built.h);
+        }
+        return it.lods[level];
+    }
+
     function draw(ctx, w, viewL, viewR, zoom, light) {
         if (!items.length || worldW !== w) return;
+        const m = ctx.getTransform();
+        const scale = Math.hypot(m.a, m.b) || zoom;
+        const level = window.__tcExporting ? -1 : LOD_PX.findIndex(px => px * scale <= MAX_ERROR_SCREEN_PX);
+        const top = m.b || m.c ? -Infinity : -m.f / m.d;
+        const bottom = m.b || m.c ? Infinity : (ctx.canvas.height - m.f) / m.d;
         const minSize = MIN_SCREEN_PX / zoom;
-        const groups = new Map();
-        for (let i = 0; i < items.length; i++) {
-            const it = items[i];
-            if (it.size < minSize) continue;
-            const kMin = Math.ceil((viewL - it.x1) / w);
-            const kMax = Math.floor((viewR - it.x0) / w);
-            for (let k = kMin; k <= kMax; k++) {
-                let g = groups.get(k);
-                if (!g) { g = { fill: new Path2D(), stroke: new Path2D() }; groups.set(k, g); }
-                g.fill.addPath(it.fill);
-                g.stroke.addPath(it.stroke);
-            }
-        }
         ctx.save();
         ctx.fillStyle = light ? '#dde5ee' : '#1a2638';
         ctx.strokeStyle = light ? '#7f91a9' : '#6a84a6';
         ctx.lineWidth = 1.1 / zoom;
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
-        groups.forEach((g, k) => {
+        for (let k = Math.floor(viewL / w) - 1; k <= Math.ceil(viewR / w); k++) {
+            const seen = [];
+            for (const it of items) {
+                if (it.size < minSize || it.y1 < top || it.y0 > bottom) continue;
+                if (it.x1 + k * w < viewL || it.x0 + k * w > viewR) continue;
+                seen.push(atLevel(it, level));
+            }
+            if (!seen.length) continue;
             ctx.save();
             ctx.translate(k * w, 0);
-            ctx.fill(g.fill);
-            ctx.stroke(g.stroke);
+            for (const it of seen) ctx.fill(it.fill);
+            for (const it of seen) ctx.stroke(it.stroke);
             ctx.restore();
-        });
+        }
         ctx.restore();
     }
 

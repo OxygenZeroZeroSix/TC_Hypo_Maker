@@ -16,10 +16,51 @@
             if (typeof DecompressionStream !== 'function') throw new Error('Storm Awareness requires gzip decompression support.');
             const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
             const d = JSON.parse(await new Response(stream).text());
+            stitch(d.polygons);
             decoded = d;
             return d;
         })();
         return promise;
+    }
+
+    function stitch(polys) {
+        const byEnd = new Map();
+        for (const key in polys) {
+            const a = polys[key][4];
+            const n = a.length >> 1;
+            for (let i = 0; i < n; i++) {
+                const j = (i + 1) % n;
+                const xi = a[2 * i], yi = a[2 * i + 1], xj = a[2 * j], yj = a[2 * j + 1];
+                if (Math.hypot(xi - xj, yi - yj) <= 250000 || yi === yj) continue;
+                for (const [end, at] of [[i, i], [j, i]]) {
+                    const id = a[2 * end] + ',' + a[2 * end + 1];
+                    if (!byEnd.has(id)) byEnd.set(id, []);
+                    byEnd.get(id).push({ key, end, edge: at });
+                }
+            }
+        }
+        byEnd.forEach(pair => {
+            if (pair.length !== 2 || pair[0].key === pair[1].key) return;
+            const [p, q] = pair;
+            if (polys[p.key][5] || polys[q.key][5]) return;
+            const arc = ({ key, end, edge }) => {
+                const a = polys[key][4];
+                const n = a.length >> 1;
+                const step = end === edge ? -1 : 1;
+                const pts = [];
+                for (let k = 0; k < n; k++) {
+                    const i = (end + step * k + n) % n;
+                    pts.push(a[2 * i], a[2 * i + 1]);
+                }
+                return pts;
+            };
+            const first = arc(p);
+            const rev = [];
+            for (let i = first.length - 2; i >= 0; i -= 2) rev.push(first[i], first[i + 1]);
+            const ring = rev.concat(arc(q).slice(2));
+            const A = polys[p.key], B = polys[q.key];
+            polys[p.key] = polys[q.key] = [Math.min(A[0], B[0]), Math.max(A[1], B[1]), Math.min(A[2], B[2]), Math.max(A[3], B[3]), ring, true];
+        });
     }
 
     function worldToGeo(x, y, w, h) {
