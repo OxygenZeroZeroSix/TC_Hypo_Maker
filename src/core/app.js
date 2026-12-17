@@ -384,7 +384,7 @@ document.addEventListener('click', (e) => {
         document.getElementById('btnSingleTrack').addEventListener('click', toggleSingleTrackMode);
 
         function applyIntensityToHoverPoint(targetIntensity) {
-            const targetNode = appState.hoverNodeRef;
+            const targetNode = appState.hoverNodeRef || appState.activeNodeRef;
             if (targetNode && appState.activeTrackIndex !== -1 && appState.tracksList[appState.activeTrackIndex]) {
                 const trk = appState.tracksList[appState.activeTrackIndex];
                 const isPointInActiveTrack = trk.pastPoints.includes(targetNode) || trk.futurePoints.includes(targetNode) ||
@@ -404,7 +404,7 @@ document.addEventListener('click', (e) => {
         }
 
         function applyStatusToHoverPoint(targetStatus) {
-            const targetNode = appState.hoverNodeRef;
+            const targetNode = appState.hoverNodeRef || appState.activeNodeRef;
             if (targetNode && appState.activeTrackIndex !== -1 && appState.tracksList[appState.activeTrackIndex]) {
                 const trk = appState.tracksList[appState.activeTrackIndex];
                 const isPointInActiveTrack = trk.pastPoints.includes(targetNode) || trk.futurePoints.includes(targetNode) ||
