@@ -45,6 +45,91 @@
         return { w, h, clamped };
     }
 
+
+    const STAMP_KEY = 'pngTimeStamp';
+    const STAMP_DEF = { hour: false, day: false, month: false, year: false, ref: 'sel', pos: 'tl', size: 'm' };
+    function stampCfg() {
+        try { return Object.assign({}, STAMP_DEF, JSON.parse(localStorage.getItem(STAMP_KEY) || '{}')); }
+        catch (e) { return Object.assign({}, STAMP_DEF); }
+    }
+    function saveStampCfg(c) { try { localStorage.setItem(STAMP_KEY, JSON.stringify(c)); } catch (e) { } }
+
+    // Thời gian (ms) của node theo mốc đã chọn, suy ra từ giờ node đầu tiên + số bước.
+    function stampRefTimeMs(ref) {
+        const track = appState.tracksList && appState.tracksList[appState.activeTrackIndex];
+        if (!track || typeof getTrackPointTimesMs !== 'function') return null;
+        const pts = [...(track.pastPoints || []), ...(track.futurePoints || [])];
+        if (!pts.length) return null;
+        const times = getTrackPointTimesMs(track);
+        const segMs = (appState.hoursPerTrackSegment || 6) * 3600000;
+        const timeOfMain = (pt) => { const i = pts.indexOf(pt); return i >= 0 ? times[i] : null; };
+        const originPt = (typeof getConeOriginPoint === 'function') ? getConeOriginPoint(track) : null;
+        const originMs = originPt ? timeOfMain(originPt) : null;
+
+        const selected = () => {
+            const node = appState.activeNodeRef || appState.hoverNodeRef;
+            if (!node) return null;
+            const t = timeOfMain(node);
+            if (t !== null) return t;
+            if (Number.isFinite(node.timeMs)) return node.timeMs;
+            if (Array.isArray(track.futureBranches) && originMs !== null) {
+                for (const b of track.futureBranches) {
+                    const k = Array.isArray(b) ? b.indexOf(node) : -1;
+                    if (k >= 0) return originMs + (k + 1) * segMs;
+                }
+            }
+            return null;
+        };
+        let t = null;
+        if (ref === 'first') t = times[0];
+        else if (ref === 'last') t = times[times.length - 1];
+        else if (ref === 'cone') t = originMs;
+        else t = selected();
+        if (t === null || t === undefined) t = originMs;
+        if (t === null || t === undefined) t = times[0];
+        return Number.isFinite(t) ? t : null;
+    }
+
+    function stampText() {
+        const c = stampCfg();
+        if (!(c.hour || c.day || c.month || c.year)) return '';
+        const t = stampRefTimeMs(c.ref);
+        if (t === null) return '';
+        const d = new Date(t), p = (n) => String(n).padStart(2, '0');
+        const parts = [];
+        if (c.hour) parts.push(`${p(d.getUTCHours())}:${p(d.getUTCMinutes())} UTC`);
+        const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const dd = [];
+        if (c.day) dd.push(p(d.getUTCDate()));
+        if (c.month) dd.push(c.day || c.year ? p(d.getUTCMonth() + 1) : L(`Tháng ${d.getUTCMonth() + 1}`, MON[d.getUTCMonth()]));
+        if (c.year) dd.push(String(d.getUTCFullYear()));
+        if (dd.length) parts.push(dd.join('/'));
+        return parts.join('  ');
+    }
+
+    function drawStamp(W, H) {
+        const text = stampText();
+        if (!text) return;
+        const c = stampCfg();
+        const base = Math.min(W, H);
+        const sz = Math.max(12, ({ s: 0.028, m: 0.04, l: 0.06 }[c.size] || 0.04) * base);
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.font = `600 ${sz}px Oxanium, "Segoe UI", Arial, sans-serif`;
+        ctx.textBaseline = 'middle';
+        const padX = sz * 0.6, padY = sz * 0.4, m = sz * 0.8;
+        const bw = ctx.measureText(text).width + padX * 2, bh = sz + padY * 2;
+        const x = c.pos[1] === 'r' ? W - m - bw : m;
+        const y = c.pos[0] === 'b' ? H - m - bh : m;
+        ctx.fillStyle = 'rgba(11,15,25,0.68)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(x, y, bw, bh, sz * 0.3); else ctx.rect(x, y, bw, bh);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(text, x + padX, y + bh / 2 + sz * 0.04);
+        ctx.restore();
+    }
+
     function renderToBlob(W, H, noMap) {
         const v = viewSize();
         const s = W / v.w;
@@ -65,6 +150,7 @@
             appState.cameraOffset.y = saved.oy + (vh - v.h) / 2;
             window.__tcExporting = true;
             drawSceneBody();
+            drawStamp(W, H);
             blobPromise = new Promise((res) => canvas.toBlob(res, 'image/png'));
         } finally {
             window.__tcExporting = false;
@@ -136,6 +222,21 @@
               <input id="pngW" type="number" min="16" max="16384" step="1"> <span>×</span>
               <input id="pngH" type="number" min="16" max="16384" step="1">
             </div>
+            <div class="setting-group png-stamp">
+              <label id="pngLblStamp"></label>
+              <div class="png-stamp-checks">
+                <label><input type="checkbox" id="pngStHour"> <span id="pngStHourL"></span></label>
+                <label><input type="checkbox" id="pngStDay"> <span id="pngStDayL"></span></label>
+                <label><input type="checkbox" id="pngStMonth"> <span id="pngStMonthL"></span></label>
+                <label><input type="checkbox" id="pngStYear"> <span id="pngStYearL"></span></label>
+              </div>
+              <div class="png-stamp-rows" id="pngStRows">
+                <select id="pngStRef"></select>
+                <select id="pngStPos"></select>
+                <select id="pngStSize"></select>
+              </div>
+              <div id="pngStPrev" class="png-info"></div>
+            </div>
             <div id="pngInfo" class="png-info"></div>
             <div id="pngTaint" class="png-taint" style="display:none;">
               <div id="pngTaintMsg"></div>
@@ -155,6 +256,15 @@
         $('pngRes').onchange = refreshInfo;
         $('pngW').oninput = $('pngH').oninput = refreshInfo;
         $('pngSave').onclick = doSave;
+        const stIds = { hour: 'pngStHour', day: 'pngStDay', month: 'pngStMonth', year: 'pngStYear' };
+        const stSave = () => {
+            const c = stampCfg();
+            for (const k in stIds) c[k] = $(stIds[k]).checked;
+            c.ref = $('pngStRef').value; c.pos = $('pngStPos').value; c.size = $('pngStSize').value;
+            saveStampCfg(c); refreshStamp();
+        };
+        Object.values(stIds).forEach(id => { $(id).onchange = stSave; });
+        $('pngStRef').onchange = $('pngStPos').onchange = $('pngStSize').onchange = stSave;
         $('pngPickMap').onclick = () => $('pngMapInput').click();
         $('pngMapInput').onchange = async (e) => {
             const f = e.target.files[0]; e.target.value = '';
@@ -170,6 +280,40 @@
                 cleanBg = bmp; refreshInfo();
             } catch (err) { console.error(err); }
         };
+    }
+
+    function fillStampUi() {
+        const $ = (id) => modal.querySelector('#' + id);
+        const c = stampCfg();
+        $('pngLblStamp').textContent = L('Thời gian trên ảnh (tính từ giờ node đầu tiên)', 'Time on image (derived from the first node)');
+        $('pngStHourL').textContent = L('Giờ', 'Hour');
+        $('pngStDayL').textContent = L('Ngày', 'Day');
+        $('pngStMonthL').textContent = L('Tháng', 'Month');
+        $('pngStYearL').textContent = L('Năm', 'Year');
+        const opt = (arr, val) => arr.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+        $('pngStRef').innerHTML = opt([
+            ['sel', L('Node hiện tại = node đang chọn (không có → node đầu nón)', 'Current node = selected node (else cone origin)')],
+            ['cone', L('Mốc: node đầu nón dự báo', 'Reference: forecast cone origin node')],
+            ['first', L('Mốc: node đầu tiên của bão', 'Reference: first node')],
+            ['last', L('Mốc: node cuối cùng của bão', 'Reference: last node')]]);
+        $('pngStPos').innerHTML = opt([
+            ['tl', L('Vị trí: trên trái', 'Position: top-left')], ['tr', L('Vị trí: trên phải', 'Position: top-right')],
+            ['bl', L('Vị trí: dưới trái', 'Position: bottom-left')], ['br', L('Vị trí: dưới phải', 'Position: bottom-right')]]);
+        $('pngStSize').innerHTML = opt([
+            ['s', L('Cỡ chữ: nhỏ', 'Text size: small')], ['m', L('Cỡ chữ: vừa', 'Text size: medium')], ['l', L('Cỡ chữ: lớn', 'Text size: large')]]);
+        $('pngStHour').checked = !!c.hour; $('pngStDay').checked = !!c.day;
+        $('pngStMonth').checked = !!c.month; $('pngStYear').checked = !!c.year;
+        $('pngStRef').value = c.ref; $('pngStPos').value = c.pos; $('pngStSize').value = c.size;
+        refreshStamp();
+    }
+
+    function refreshStamp() {
+        const $ = (id) => modal.querySelector('#' + id);
+        const c = stampCfg();
+        const any = c.hour || c.day || c.month || c.year;
+        $('pngStRows').style.display = any ? 'flex' : 'none';
+        const t = stampText();
+        $('pngStPrev').textContent = any ? (L('Xem trước: ', 'Preview: ') + (t || L('(không có node)', '(no node)'))) : L('Không chèn thời gian vào ảnh.', 'No time on the image.');
     }
 
     function refreshInfo() {
@@ -226,6 +370,7 @@
         const v = viewSize();
         if (!$('pngW').value) { $('pngW').value = Math.round(v.w * 2); $('pngH').value = Math.round(v.h * 2); }
         refreshInfo();
+        fillStampUi();
         modal.style.display = 'flex';
         scheduleMapCheck();
     }
