@@ -172,15 +172,13 @@ button:hover { border-color: var(--modal-title); }
             border-color: #fde047 !important;
         }
 
-/* Overlay làm mờ & khóa tương tác nền */
-/* Overlay làm mờ & khóa tương tác nền */
 .modal-overlay {
     position: fixed;
     top: clamp(5vh, 7vh, 90px);
     left: 0;
     width: 100vw;
     height: 100vh;
-    background: rgba(0, 0, 0, 0.7); /* Nền tối mờ */
+    background: rgba(0, 0, 0, 0.7);
     backdrop-filter: blur(5px);
     display: flex;
     justify-content: center;
@@ -196,7 +194,6 @@ button:hover { border-color: var(--modal-title); }
     visibility: visible;
 }
 
-/* Khung nội dung Popup - Giao diện tối */
 .modal-box {
     background: var(--modal-bg, rgba(15, 23, 42, 0.95));
     border: 1px solid var(--modal-border, rgba(255, 255, 255, 0.2));
@@ -214,15 +211,13 @@ button:hover { border-color: var(--modal-title); }
     transform: scale(1);
 }
 
-/* Tiêu đề Popup */
 .modal-header h3 {
     margin: 0 0 12px 0;
-    color: #f87171; /* Đỏ sáng nổi bật trên nền tối */
+    color: #f87171;
     font-size: 18px;
     font-weight: 700;
 }
 
-/* Nội dung thông báo */
 .modal-body p {
     color: var(--text-color, #f1f5f9);
     font-size: 14px;
@@ -230,7 +225,6 @@ button:hover { border-color: var(--modal-title); }
     margin: 0 0 24px 0;
 }
 
-/* Nút bấm xác nhận */
 #equator-modal .modal-footer button {
     background-color: #ef4444;
     color: #ffffff;
@@ -260,16 +254,11 @@ button:hover { border-color: var(--modal-title); }
             margin-right: 2px;
         }
 
-        /* Modals & Popups */
         .modal {
             display: none; position: fixed; top: 0; left: 0;
             width: 100%; height: 100%;
             z-index: 100; justify-content: center; align-items: center;
         }
-        /* Blur/dim lives on a pseudo-element instead of on .modal itself.
-           Chromium fails to open native <select> dropdowns whose ancestor
-           chain includes an element with backdrop-filter/filter — this kept
-           the intensity/category <select> in the node editor from opening. */
         .modal::before {
             content: "";
             position: fixed; top: 0; left: 0;
@@ -302,7 +291,6 @@ button:hover { border-color: var(--modal-title); }
 
         .setting-group label { font-weight: 600; color: var(--label-color); display: flex; justify-content: space-between; align-items: center; }
 
-        /* Settings modal (v466): thanh tab bên trái, mỗi tab là 1 trang gồm vài nhóm nhỏ thu gọn được -> không còn danh sách dài như sớ. */
         .settings-modal-content { max-width: min(900px, 96vw); height: min(660px, 88vh); display: flex; flex-direction: column; overflow: hidden; }
         .settings-layout { display: flex; gap: 14px; flex: 1; min-height: 0; }
         .settings-tabs { display: flex; flex-direction: column; gap: 4px; width: 160px; flex: none; border-right: 1px solid var(--hud-border); padding-right: 10px; overflow-y: auto; }
@@ -331,7 +319,6 @@ button:hover { border-color: var(--modal-title); }
             margin: 0 0 10px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em;
             text-transform: uppercase; color: var(--modal-title); opacity: 0.85;
         }
-        /* Mỗi nhóm là 1 menu thu gọn / mở ra (bấm tiêu đề). */
         .settings-section .settings-section-title { cursor: pointer; user-select: none; display: flex; justify-content: space-between; align-items: center; margin-bottom: 0; padding: 6px 0; }
         .settings-section .settings-section-title::after { content: '\25BE'; font-size: 12px; transition: transform .15s; }
         .settings-section.collapsed .settings-section-title::after { transform: rotate(-90deg); }
@@ -355,9 +342,8 @@ button:hover { border-color: var(--modal-title); }
             flex-shrink: 0;
         }
 
-        /* Legend Panel */
         #legend {
-            position: fixed; bottom: 40px; right: 12px; /* nâng lên trên badge #zoomHud (cùng góc dưới-phải) */
+            position: fixed; bottom: 40px; right: 12px;
             background: var(--hud-bg); backdrop-filter: blur(8px);
             padding: 8px 12px; border-radius: 8px; color: var(--text-color);
             font-size: 11px; border: 1px solid var(--hud-border); z-index: 10;
@@ -367,7 +353,6 @@ button:hover { border-color: var(--modal-title); }
         .color-box { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; }
         .circle-box { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
 
-        /* Bảng Hiển Thị Tọa Độ Điểm Được Chọn */
         #coordsHud {
             position: fixed;
             top: 12px;
@@ -564,7 +549,6 @@ button:hover { border-color: var(--modal-title); }
             }
         }
 
-/* Full in-app README / user guide */
 .welcome-actions {
     display: flex;
     justify-content: center;
@@ -699,7 +683,6 @@ button:hover { border-color: var(--modal-title); }
     border-top: 1px solid var(--hud-border);
 }
 
-/* Nhập tọa độ điểm đang chọn trong Edit Mode — ô nhỏ, góc trên bên phải */
 #coordsHud {
     position: fixed;
     right: 12px;
@@ -718,8 +701,6 @@ button:hover { border-color: var(--modal-title); }
     backdrop-filter: blur(8px);
 }
 
-/* Badge nhỏ hiện camera zoom hiện tại — luôn hiện, đặt ở góc dưới-phải
-   (trống, không đụng coordsHud ở trên-phải). */
 #zoomHud {
     position: fixed;
     right: 12px;
@@ -763,7 +744,6 @@ button:hover { border-color: var(--modal-title); }
     font-size: 9px;
 }
 
-/* Fixed coordinate editor: visible in Edit Mode, highlighted only when a point is selected. */
 #coordsHud.coord-hud-inactive {
     opacity: 0.42;
 }
@@ -780,7 +760,6 @@ button:hover { border-color: var(--modal-title); }
     cursor: not-allowed;
 }
 
-/* Sliding coordinate HUD */
 #coordsHud.coord-hud-panel {
     transition: transform 0.22s ease, opacity 0.18s ease;
     transform: translateX(0);
@@ -814,7 +793,6 @@ button:hover { border-color: var(--modal-title); }
     min-width: 120px;
 }
 
-/* The coordinate HUD also carries the live storm status. */
 #coordsHud.coord-hud-panel {
     min-width: 172px;
     max-width: 230px;
@@ -875,7 +853,6 @@ button:hover { border-color: var(--modal-title); }
 .log-meta-grid { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap:6px; margin-top:7px; }
 .log-meta-grid label { display:flex; flex-direction:column; gap:2px; font-size:10px; opacity:.85; }
 .log-input-meta { box-sizing:border-box; width:100%; background:rgba(0,0,0,.3); color:#fff; border:1px solid rgba(255,255,255,.2); border-radius:4px; padding:4px 5px; font-size:11px; }
-/* Manual storm node editor */
 .node-editor-modal-content { width: min(1100px, calc(100vw - 28px)); max-width: 1100px; max-height: 85vh; overflow: hidden; display:flex; flex-direction:column; }
 .node-editor-toolbar { display:flex; justify-content:space-between; gap:12px; align-items:center; margin:8px 0; flex-wrap:wrap; }
 .node-editor-hint { font-size:12px; opacity:.78; }
@@ -928,9 +905,6 @@ button:hover { border-color: var(--modal-title); }
 
 .log-basin-only { grid-template-columns: minmax(150px, 260px); }
 
-/* ==========================================================
-   NaTyphoon modal (moved from inline <style> in index.html)
-   ========================================================== */
 .natyphoon-modal-content {width:min(720px,calc(100vw - 24px));max-width:720px}
 .natyphoon-note {font-size:10px;opacity:.7;margin:-4px 0 10px;line-height:1.45}
 .natyphoon-grid {display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -938,26 +912,19 @@ button:hover { border-color: var(--modal-title); }
 
 @media(max-width:520px){.natyphoon-grid {grid-template-columns:1fr}.natyphoon-input-row {flex-direction:column;align-items:stretch}}
 
-/* Tự gán tên PAGASA (trong panel Storm Log) */
 .pagasa-assign { display:flex; flex-direction:column; gap:6px; margin-top:10px; padding-top:10px; border-top:1px solid rgba(255,255,255,.14); }
 .pagasa-assign textarea { width:100%; box-sizing:border-box; resize:vertical; min-height:70px; background:rgba(0,0,0,.3); color:inherit; border:1px solid rgba(255,255,255,.2); border-radius:4px; padding:6px; font:12px/1.4 system-ui, sans-serif; }
 .pagasa-assign-check { display:flex; align-items:center; gap:6px; font-size:12px; opacity:.85; cursor:pointer; }
 #pagasaAssignResult:empty { display:none; }
 
-/* NaTyphoon: import hàng loạt */
 .natyphoon-batch-row {display:flex;gap:8px;align-items:center;margin:6px 0;font-size:11px;opacity:.9}
 .natyphoon-batch-row button {padding:3px 10px;font-size:11px}
 .natyphoon-check {width:auto;margin:0 8px 0 0;cursor:pointer;flex:none}
 
-/* NaTyphoon: lọc theo loại (tất cả / ẩn invest / chỉ invest) */
 #natyphoonInvestRow {display:flex;gap:8px;align-items:center}
 #natyphoonInvestRow input {flex:1;min-width:0}
 #natyphoonTypeFilter {flex:none;max-width:48%;font-size:11px}
 
-/* v509: Settings của Sim dùng chung modal Settings với Edit Mode -> modal phải nằm TRÊN lớp phủ Sim (z-index 9999). */
-
-
-/* Save PNG dialog */
 .png-modal-content { max-width: 380px; }
 .png-modal-content .setting-group { margin-bottom: 10px; }
 .png-modal-content select { width: 100%; }
@@ -968,3 +935,7 @@ button:hover { border-color: var(--modal-title); }
 .png-taint { border: 1px solid var(--hud-border); border-radius: 8px; padding: 8px 10px; margin: 0 0 12px; font-size: 12px; }
 .png-taint button { margin: 8px 0 6px; }
 .png-nomap { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+
+.hud-edit-row { flex-wrap: wrap; justify-content: space-between; gap: 6px; }
+.hud-edit-row #btnModifyPoint { flex: 1 1 auto; min-height: 28px; font-size: 11px; padding: 4px 8px; }
+body.delete-mode canvas { cursor: crosshair !important; }

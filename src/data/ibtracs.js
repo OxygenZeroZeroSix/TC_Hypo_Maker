@@ -147,8 +147,6 @@
     const pageCache = new Map();
     const deadHosts = new Map();
     const DEAD_COOLDOWN_MS = 45000;
-    // IBTrACS xếp mùa bão Nam Bán Cầu (SI/SP) theo năm kết thúc: mùa 2026-27 = "2027" (bắt đầu từ ~tháng 7).
-    // Nên danh sách năm tự thêm năm sau từ tháng 7 trở đi, và tự đổi theo đồng hồ máy.
     function seasonMaxYear() { const d = new Date(); return d.getUTCFullYear() + (d.getUTCMonth() >= 6 ? 1 : 0); }
 
     function esc(s) {

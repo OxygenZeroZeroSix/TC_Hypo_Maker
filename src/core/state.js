@@ -74,6 +74,7 @@ const appState = {
         return (m === 'classic' || m === 'ring' || m === 'neo') ? m : 'classic';
     })(),
     trackLineStyle: 'solid',
+    colorType: (() => { const v = localStorage.getItem('colorType'); return v === 'old' ? 'old' : 'new'; })(),
     nodeScale: (() => { const n = parseFloat(localStorage.getItem('nodeScale')); return Number.isFinite(n) ? Math.max(0.05, Math.min(20, n)) : 3.5; })(),
     polyWidth: (() => { const n = parseFloat(localStorage.getItem('polyWidth')); return Number.isFinite(n) ? Math.max(0.05, Math.min(15, n)) : 1.5; })(),
     trackColorLerp: false,
@@ -200,7 +201,6 @@ function resolveStormNameFields(pts, idx) {
 }
 
 
-// Chọn chuỗi theo ngôn ngữ đang dùng (cho thông báo lỗi/trạng thái viết trong code).
 window.tcmL = function (vi, en) {
     return (typeof appState !== 'undefined' && appState && appState.currentLang === 'vi') ? vi : en;
 };

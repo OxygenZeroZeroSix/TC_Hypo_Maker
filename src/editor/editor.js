@@ -347,6 +347,24 @@ document.getElementById('bgInputModal').addEventListener('change', function(e) {
     }
 });
 
+function applyColorTypeEffects() {
+    const set = window.AppConfig.applyColorType(appState.colorType);
+    const map = { legUNKbox: 'UNK', legTDbox: 'TD', legTSbox: 'TS', legC1box: 'CAT1', legC2box: 'CAT2', legC3box: 'CAT3', legC4box: 'CAT4', legC5box: 'CAT5' };
+    for (const id in map) { const el = document.getElementById(id); if (el) el.style.background = set[map[id]]; }
+}
+applyColorTypeEffects();
+(function setupColorTypeSelect() {
+    const el = document.getElementById('colorTypeSelect');
+    if (!el) return;
+    el.value = appState.colorType;
+    el.addEventListener('change', function(e) {
+        appState.colorType = (e.target.value === 'old') ? 'old' : 'new';
+        try { localStorage.setItem('colorType', appState.colorType); } catch (err) {}
+        applyColorTypeEffects();
+        requestRedraw();
+    });
+})();
+
 function applyIconSetEffects() {
     if (INTENSITY_CONFIG && INTENSITY_CONFIG.LOW) INTENSITY_CONFIG.LOW.color = (appState.iconSet === 'neo') ? '#b9dcff' : '#00f2ff';
 }
@@ -585,9 +603,6 @@ function resizeCanvas() {
 }
 window.addEventListener('resize', resizeCanvas);
 
-// Toạ độ track là pixel của ảnh nền (bgImage). Nếu lúc lưu và lúc tải ảnh nền có kích thước khác nhau
-// (đổi mức độ nét, nền tuỳ chọn, trình duyệt giải mã nhỏ hơn...) thì track bị "teleport".
-// Nên khi lưu kèm mapW/mapH, khi tải thì quy đổi lại theo bản đồ đang dùng.
 function rebaseTrackToMap(trk) {
     if (!trk || typeof trk !== 'object') return;
     const mw = Number(trk.mapW), mh = Number(trk.mapH);
@@ -2153,6 +2168,13 @@ canvas.addEventListener('mousedown', (e) => {
     hasMoved = false;
     startPan = { x: e.offsetX - appState.cameraOffset.x, y: e.offsetY - appState.cameraOffset.y, screenX: e.offsetX, screenY: e.offsetY };
 
+    if (isDeleteMode()) {
+        appState.draggedPoint = null;
+        isRadiusDragging = false;
+        if (e.button === 0) isPanning = true;
+        return;
+    }
+
     const hit = getPointUnderMouse(wPos);
     if (hit) {
         const hitTrack = appState.tracksList[hit.trackIndex];
@@ -2195,6 +2217,18 @@ canvas.addEventListener('mousedown', (e) => {
 
 canvas.addEventListener('mouseup', (e) => {
     const wPos = toWorldCoords(e.offsetX, e.offsetY);
+
+    if (isDeleteMode()) {
+        isPanning = false;
+        appState.draggedPoint = null;
+        isRadiusDragging = false;
+        if (e.button === 0 && !hasMoved) {
+            const delHit = getPointUnderMouse(wPos);
+            if (delHit) deletePointFromTrack(appState.tracksList[delHit.trackIndex], delHit.point);
+        }
+        requestRedraw();
+        return;
+    }
 
     if (isPanning) {
         isPanning = false;
@@ -2264,15 +2298,71 @@ canvas.addEventListener('mouseup', (e) => {
     requestRedraw();
 });
 
-document.getElementById('intensitySelect').addEventListener('change', (e) => {
-    applyIntensityToHoverPoint(e.target.value);
-});
-const statusSelectEl = document.getElementById('statusSelect');
-if (statusSelectEl) {
-    statusSelectEl.addEventListener('change', (e) => {
-        applyStatusToHoverPoint(e.target.value);
-    });
+function isDeleteMode() {
+    return document.body.classList.contains('delete-mode');
 }
+
+function deletePointFromTrack(trk, node) {
+    if (!trk || !node) return false;
+    saveState();
+    trk.pastPoints = trk.pastPoints.filter(p => p !== node);
+    trk.futurePoints = trk.futurePoints.filter(p => p !== node);
+    const isActiveTrack = trk === appState.tracksList[appState.activeTrackIndex];
+    if (Array.isArray(trk.futureBranches)) {
+        trk.futureBranches = trk.futureBranches
+            .map(branch => Array.isArray(branch) ? branch.filter(p => p !== node) : branch)
+            .filter(branch => (Array.isArray(branch) && branch.length > 0) || (isActiveTrack && branch === appState.activeForecastBranch));
+    }
+    if (isActiveTrack && appState.activeForecastBranch && !trk.futureBranches?.includes(appState.activeForecastBranch)) {
+        appState.activeForecastBranch = null;
+    }
+    enforceManualTrackStartLow(trk);
+    if (appState.activeNodeRef === node) appState.activeNodeRef = null;
+    appState.hoverNodeRef = null;
+    appState.draggedPoint = null;
+    requestRedraw();
+    return true;
+}
+
+function applyModifyToActivePoint() {
+    const node = appState.activeNodeRef;
+    const trk = appState.tracksList[appState.activeTrackIndex];
+    const belongs = !!(node && trk && (trk.pastPoints.includes(node) || trk.futurePoints.includes(node) ||
+        (Array.isArray(trk.futureBranches) && trk.futureBranches.some(b => Array.isArray(b) && b.includes(node)))));
+    if (!belongs) {
+        tcToast(mergeL('Chọn một điểm trên bản đồ trước, rồi đổi Cấp / Trạng thái và bấm lại', 'Select a point on the map first, then change Intensity / Status and press again'));
+        return;
+    }
+    if (isManualStartLowPoint(trk, node)) {
+        tcToast(mergeL('2 điểm đầu của track tự vẽ luôn là L', 'The first 2 points of a hand-drawn track are always L'));
+        return;
+    }
+    const newInt = document.getElementById('intensitySelect').value;
+    const stEl = document.getElementById('statusSelect');
+    const newSt = stEl ? stEl.value : null;
+    const intChanged = newInt !== normalizePointIntensityForSelect(node.intensity);
+    const stChanged = newSt !== null && newSt !== normalizePointStatus(node);
+    if (!intChanged && !stChanged) {
+        tcToast(mergeL('Chưa có gì thay đổi: hãy chọn Cấp / Trạng thái khác rồi bấm lại', 'Nothing changed: pick a different Intensity / Status and press again'));
+        return;
+    }
+    saveState();
+    if (intChanged) node.intensity = newInt;
+    if (stChanged) node.status = newSt;
+    saveState();
+    requestRedraw();
+}
+
+document.getElementById('btnModifyPoint').addEventListener('click', applyModifyToActivePoint);
+document.getElementById('btnDeleteMode').addEventListener('click', (e) => {
+    const on = document.body.classList.toggle('delete-mode');
+    e.currentTarget.classList.toggle('btn-active', on);
+    e.currentTarget.blur();
+    appState.draggedPoint = null;
+    isRadiusDragging = false;
+    if (on) tcToast(mergeL('Chế độ xóa: chạm vào điểm nào thì xóa điểm đó', 'Delete mode: tap a point to delete it'));
+    requestRedraw();
+});
 
 function getTrackHemisphere(track) {
     const allPoints = [...track.pastPoints, ...track.futurePoints];

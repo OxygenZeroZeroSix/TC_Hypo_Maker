@@ -309,26 +309,7 @@ document.addEventListener('click', (e) => {
 
             if (e.key === 'Delete') {
                 if (appState.activeNodeRef && appState.activeTrackIndex !== -1 && appState.tracksList[appState.activeTrackIndex]) {
-                    saveState();
-                    const trk = appState.tracksList[appState.activeTrackIndex];
-                    trk.pastPoints = trk.pastPoints.filter(p => p !== appState.activeNodeRef);
-                    trk.futurePoints = trk.futurePoints.filter(p => p !== appState.activeNodeRef);
-                    if (Array.isArray(trk.futureBranches)) {
-                        trk.futureBranches = trk.futureBranches
-                            .map(branch => Array.isArray(branch) ? branch.filter(p => p !== appState.activeNodeRef) : branch)
-                            .filter(branch => (Array.isArray(branch) && branch.length > 0) || branch === appState.activeForecastBranch);
-                    }
-                    if (appState.activeForecastBranch && !trk.futureBranches?.includes(appState.activeForecastBranch)) {
-                        appState.activeForecastBranch = null;
-                    }
-
-                    enforceManualTrackStartLow(trk);
-
-                    appState.activeNodeRef = null;
-                    appState.hoverNodeRef = null;
-                    appState.draggedPoint = null;
-
-                    requestRedraw();
+                    deletePointFromTrack(appState.tracksList[appState.activeTrackIndex], appState.activeNodeRef);
                 }
             }
 
@@ -384,7 +365,7 @@ document.addEventListener('click', (e) => {
         document.getElementById('btnSingleTrack').addEventListener('click', toggleSingleTrackMode);
 
         function applyIntensityToHoverPoint(targetIntensity) {
-            const targetNode = appState.hoverNodeRef || appState.activeNodeRef;
+            const targetNode = appState.hoverNodeRef;
             if (targetNode && appState.activeTrackIndex !== -1 && appState.tracksList[appState.activeTrackIndex]) {
                 const trk = appState.tracksList[appState.activeTrackIndex];
                 const isPointInActiveTrack = trk.pastPoints.includes(targetNode) || trk.futurePoints.includes(targetNode) ||
@@ -404,7 +385,7 @@ document.addEventListener('click', (e) => {
         }
 
         function applyStatusToHoverPoint(targetStatus) {
-            const targetNode = appState.hoverNodeRef || appState.activeNodeRef;
+            const targetNode = appState.hoverNodeRef;
             if (targetNode && appState.activeTrackIndex !== -1 && appState.tracksList[appState.activeTrackIndex]) {
                 const trk = appState.tracksList[appState.activeTrackIndex];
                 const isPointInActiveTrack = trk.pastPoints.includes(targetNode) || trk.futurePoints.includes(targetNode) ||
@@ -419,6 +400,14 @@ document.addEventListener('click', (e) => {
             }
         }
 
+translations.en.lblModifyPoint = "Modify track point";
+translations.en.tipModifyPoint = "Apply the Intensity / Status above to the selected point";
+translations.en.lblDeleteMode = "Delete Points";
+translations.en.tipDeleteMode = "Toggle delete mode: tap/click a point to delete exactly that point";
+translations.vi.lblModifyPoint = "Sửa điểm";
+translations.vi.tipModifyPoint = "Áp dụng Cấp / Trạng thái ở trên cho điểm đang chọn";
+translations.vi.lblDeleteMode = "Xóa điểm";
+translations.vi.tipDeleteMode = "Bật/Tắt chế độ xóa: chạm/click vào điểm nào thì xóa đúng điểm đó";
 translations.en.pbTimeDefault = "00:00 - 01/01";
 translations.en.btnPlayPauseTip = "Play / Pause";
 translations.en.btnFollowStormTip = "Follow storm (camera tracks the storm center)";
@@ -482,6 +471,8 @@ function updateLanguage(lang) {
     document.getElementById('btnExportTxt').title = t.btnExportTxtTip;
     document.getElementById('btnImportTxt').title = t.btnImportTxtTip;
     document.getElementById('btnReset').title = t.btnResetTip;
+    { const mb = document.getElementById('btnModifyPoint'); if (mb) mb.title = t.tipModifyPoint; }
+    { const dw = document.getElementById('btnDeleteMode'); if (dw) dw.title = t.tipDeleteMode; }
     const hudTextMap = {
         btnHudToggle: document.getElementById('btnHudToggle') ? (document.getElementById('hudControl')?.classList.contains('hud-panel-collapsed') ? t.hudShow : t.hudHide) : '',
         hudTitle: t.hudTitle,
@@ -494,7 +485,9 @@ function updateLanguage(lang) {
         btnHelp: t.lblHelp,
         btnLog: t.lblStormLog,
         btnSettings: t.lblSettings,
-        btnReset: t.lblReset
+        btnReset: t.lblReset,
+        btnModifyPoint: t.lblModifyPoint,
+        btnDeleteMode: t.lblDeleteMode
     };
     Object.entries(hudTextMap).forEach(([id, text]) => {
         const el = document.getElementById(id);

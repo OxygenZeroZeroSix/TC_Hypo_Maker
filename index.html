@@ -29,6 +29,7 @@
         <div class="hud-actions">
             <button id="btnNewTrack" class="btn-primary hud-action-btn" title="Track mới (Enter)">New Track</button>
             <button id="btnSingleTrack" class="btn-secondary hud-action-btn" title="Bật/Tắt chế độ Track đơn (Phím V)" disabled>Single Track</button>
+            <button id="btnDeleteMode" class="btn-secondary hud-action-btn" title="Bật/Tắt chế độ xóa điểm">Delete Points</button>
             <button id="btnUndo" class="btn-secondary hud-action-btn" title="Undo (Ctrl+Z)">Undo</button>
             <button id="btnRedo" class="btn-secondary hud-action-btn" title="Redo (Ctrl+Y)">Redo</button>
             <button id="btnExportTxt" class="btn-primary hud-action-btn" title="Lưu Track ra File MTSAVE">Save</button>
@@ -71,6 +72,10 @@
                 <option value="CAT4" id="optCat4">4 - Cat 4</option>
                 <option value="CAT5" id="optCat5">5 - Cat 5</option>
             </select>
+        </div>
+
+        <div class="hud-row hud-edit-row" id="editRow">
+            <button id="btnModifyPoint" type="button" class="btn-secondary">Modify track point</button>
         </div>
     </div>
 
@@ -291,6 +296,14 @@
                     </select>
                 </div>
 
+                <div class="setting-group" id="colorTypeGroup">
+                    <label id="lblColorType">Color Type</label>
+                    <select id="colorTypeSelect">
+                        <option value="new" id="optColorTypeNew" selected>New (default)</option>
+                        <option value="old" id="optColorTypeOld">Old</option>
+                    </select>
+                </div>
+
                 <div class="setting-group" id="nodeScaleGroup">
                     <label><span id="lblNodeScale">Node Size</span> <span id="valNodeScale">3.50x</span></label>
                     <div class="slider-with-preview">
@@ -434,14 +447,14 @@
 
     <div id="legend">
         <b id="legendTitle">STORM SCALE</b>
-        <div class="legend-item"><div class="color-box" style="background:#C0C0C0;"></div> <span id="legUNK">Unknown</span></div>
-        <div class="legend-item"><div class="color-box" style="background:#6EC1EA;"></div> <span id="legTD">TD</span></div>
-        <div class="legend-item"><div class="color-box" style="background:#4DFFFF;"></div> <span id="legTS">TS</span></div>
-        <div class="legend-item"><div class="color-box" style="background:#FFFFD9;"></div> Cat 1</div>
-        <div class="legend-item"><div class="color-box" style="background:#FFD98C;"></div> Cat 2</div>
-        <div class="legend-item"><div class="color-box" style="background:#FF9E59;"></div> Cat 3</div>
-        <div class="legend-item"><div class="color-box" style="background:#FF738A;"></div> Cat 4</div>
-        <div class="legend-item"><div class="color-box" style="background:#A188FC;"></div> Cat 5</div>
+        <div class="legend-item"><div class="color-box" id="legUNKbox" style="background:#C0C0C0;"></div> <span id="legUNK">Unknown</span></div>
+        <div class="legend-item"><div class="color-box" id="legTDbox" style="background:#6EC1EA;"></div> <span id="legTD">TD</span></div>
+        <div class="legend-item"><div class="color-box" id="legTSbox" style="background:#4DFFFF;"></div> <span id="legTS">TS</span></div>
+        <div class="legend-item"><div class="color-box" id="legC1box" style="background:#FFFFD9;"></div> Cat 1</div>
+        <div class="legend-item"><div class="color-box" id="legC2box" style="background:#FFD98C;"></div> Cat 2</div>
+        <div class="legend-item"><div class="color-box" id="legC3box" style="background:#FF9E59;"></div> Cat 3</div>
+        <div class="legend-item"><div class="color-box" id="legC4box" style="background:#FF738A;"></div> Cat 4</div>
+        <div class="legend-item"><div class="color-box" id="legC5box" style="background:#A188FC;"></div> Cat 5</div>
         <hr style="border:0; border-top:1px solid var(--hud-border); margin:4px 0;">
         <div class="legend-item"><span style="display:inline-block;width:14px;text-align:center;color:#fff;font-size:12px;">●</span> <span id="legStatusTropical">Tropical</span></div>
         <div class="legend-item"><span style="display:inline-block;width:14px;text-align:center;color:#fff;font-size:11px;">■</span> <span id="legStatusSubtropical">Subtropical</span></div>

@@ -1,6 +1,6 @@
 (function () {
     const KEY = 'tcm.uiPrefs';
-    const IDS = ['langSelect', 'welcomeLangSelect', 'themeSelect', 'showNodesSelect', 'coneActiveControl',
+    const IDS = ['langSelect', 'welcomeLangSelect', 'themeSelect', 'showNodesSelect', 'colorTypeSelect', 'coneActiveControl',
         'coneInactiveControl'];
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) {}

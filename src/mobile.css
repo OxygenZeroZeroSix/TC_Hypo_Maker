@@ -1,16 +1,12 @@
-/* ===== Mobile / touch layer (ghi đè styles.css, không đụng logic desktop) ===== */
 html, body { height: 100%; height: 100dvh; }
 canvas { touch-action: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 button, select { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 #btnLegendToggle { display: none; }
-/* Toast nhỏ báo trạng thái (dùng chung desktop + mobile) */
 .tc-toast { position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 64px); transform: translate(-50%, -8px);
     background: var(--hud-bg); color: var(--text-color); border: 1px solid var(--modal-title); border-radius: 20px;
     padding: 8px 16px; font-size: 13px; z-index: 100000; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; max-width: 88vw; text-align: center; }
 .tc-toast.show { opacity: 1; transform: translate(-50%, 0); }
 
-
-/* Điện thoại / tablet nhỏ HOẶC thiết bị cảm ứng */
 @media (max-width: 720px), (pointer: coarse) and (max-width: 1024px) {
     select, button, input[type="text"], input[type="number"], input[type="search"], textarea { font-size: 16px; }
     button, select { min-height: 42px; }
@@ -18,14 +14,12 @@ button, select { touch-action: manipulation; -webkit-tap-highlight-color: transp
     input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; }
     input[type="range"] { min-height: 32px; }
 
-    /* Nút Menu: to, dễ bấm, tránh tai thỏ */
     .hud-toggle {
         top: calc(env(safe-area-inset-top, 0px) + 8px); left: calc(env(safe-area-inset-left, 0px) + 8px);
         min-width: 64px; height: 44px; padding: 6px 14px; font-size: 15px; border-radius: 22px;
         box-shadow: 0 2px 10px rgba(0,0,0,.45);
     }
 
-    /* HUD -> bottom sheet */
     #hudControl {
         top: auto; left: 0; right: 0; bottom: 0;
         width: 100%; max-width: none; max-height: 58dvh;
@@ -41,7 +35,6 @@ button, select { touch-action: manipulation; -webkit-tap-highlight-color: transp
     .hud-row { gap: 8px; }
     .hud-label { font-size: 12px; min-width: 56px; }
 
-    /* Ô tọa độ: gọn, không đè nút Menu */
     #coordsHud {
         top: calc(env(safe-area-inset-top, 0px) + 8px); right: calc(env(safe-area-inset-right, 0px) + 8px);
         max-width: calc(100vw - 100px); font-size: 11px; pointer-events: auto;
@@ -49,7 +42,6 @@ button, select { touch-action: manipulation; -webkit-tap-highlight-color: transp
     #coordsHud input { font-size: 16px; min-height: 36px; }
     #coordsHud button { min-height: 36px; }
 
-    /* Legend: ẩn mặc định, bật bằng nút ⓘ */
     #legend { display: none; right: 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 56px);
               max-height: 45dvh; overflow-y: auto; font-size: 11px; }
     #legend.legend-open { display: block; }
@@ -59,12 +51,10 @@ button, select { touch-action: manipulation; -webkit-tap-highlight-color: transp
         width: 44px; height: 44px; padding: 0; border-radius: 50%; font-size: 18px; box-shadow: 0 2px 10px rgba(0,0,0,.45);
     }
     #zoomHud { right: auto; left: calc(env(safe-area-inset-left, 0px) + 8px); bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); }
-    /* Khi sheet mở: nhường chỗ */
     body:has(#hudControl:not(.hud-panel-collapsed)) #legend,
     body:has(#hudControl:not(.hud-panel-collapsed)) #btnLegendToggle,
     body:has(#hudControl:not(.hud-panel-collapsed)) #zoomHud { display: none; }
 
-    /* Modal: gần full màn hình, cuộn bên trong */
     .modal-overlay { top: 0; height: 100dvh; align-items: flex-end; }
     .modal:not(.appdlg) { height: 100dvh; align-items: flex-end; }
     .modal-box, .welcome-content, .readme-modal-content, .help-modal-content,
@@ -84,7 +74,6 @@ button, select { touch-action: manipulation; -webkit-tap-highlight-color: transp
     .log-input-name, .log-input-time, .log-input-meta { font-size: 16px !important; min-height: 38px; }
 }
 
-/* ===== Menu gọn kiểu HUD game (điện thoại/cảm ứng): nút biểu tượng + nhãn nhỏ, không phủ cả màn hình ===== */
 @media (max-width: 720px), (pointer: coarse) and (max-width: 1024px) {
     #hudControl {
         box-sizing: border-box;
@@ -96,12 +85,10 @@ button, select { touch-action: manipulation; -webkit-tap-highlight-color: transp
     }
     .hud-header { display: none; }
 
-    /* 3 ô chọn (Mode / Status / Intensity) nằm 1 hàng, ẩn nhãn */
     #hudControl .hud-row { flex: 1 1 0; min-width: 0; width: auto; }
     #hudControl .hud-row .hud-label { display: none; }
     #hudControl .hud-row select { width: 100%; min-height: 38px; font-size: 13px; padding: 0 4px; }
 
-    /* Nút thao tác: biểu tượng trên, nhãn nhỏ dưới */
     .hud-actions { order: -1; flex: 0 0 100%; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 5px; }
     .hud-actions .hud-action-btn, .hud-action-btn {
         display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
@@ -125,3 +112,8 @@ button, select { touch-action: manipulation; -webkit-tap-highlight-color: transp
 }
 
 @media (max-width: 720px), (pointer: coarse) and (max-width: 1024px) { #btnSingleTrack { font-size: 8px; letter-spacing: -0.2px; } }
+
+@media (max-width: 720px), (pointer: coarse) and (max-width: 1024px) {
+    #hudControl .hud-edit-row { flex: 0 0 100%; width: 100%; }
+    #hudControl .hud-edit-row #btnModifyPoint { min-height: 38px; font-size: 13px; }
+}

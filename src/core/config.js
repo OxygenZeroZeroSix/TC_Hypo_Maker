@@ -16,6 +16,17 @@ window.AppConfig = (() => {
             'CAT4': { color: '#FF738A', rank: 7 },
             'CAT5': { color: '#A188FC', rank: 8 }
         };
+    const COLOR_SETS = {
+        new: { UNK: '#C0C0C0', TD: '#6EC1EA', SD: '#6EC1EA', TS: '#4DFFFF', SS: '#4DFFFF',
+               CAT1: '#FFFFD9', CAT2: '#FFD98C', CAT3: '#FF9E59', CAT4: '#FF738A', CAT5: '#A188FC' },
+        old: { UNK: '#C0C0C0', TD: '#5EBAFF', SD: '#5EBAFF', TS: '#00FAF4', SS: '#00FAF4',
+               CAT1: '#FFFFCC', CAT2: '#FFE775', CAT3: '#FFC140', CAT4: '#FF8F20', CAT5: '#FF6060' }
+    };
+    function applyColorType(type) {
+        const set = COLOR_SETS[type] || COLOR_SETS.new;
+        for (const k of Object.keys(set)) if (INTENSITY_CONFIG[k]) INTENSITY_CONFIG[k].color = set[k];
+        return set;
+    }
     const STATUS_CONFIG = {
         'TROPICAL':      { shape: 'circle',   key: 'T' },
         'SUBTROPICAL':   { shape: 'square',   key: 'Z' },
@@ -177,7 +188,7 @@ window.AppConfig = (() => {
         }
         return trk;
     }
-    return Object.freeze({ INTENSITY_CONFIG, STATUS_CONFIG, NCICS_PROXY_URL, TD_VMIN_MPH, TD_VMIN_KT,
+    return Object.freeze({ INTENSITY_CONFIG, COLOR_SETS, applyColorType, STATUS_CONFIG, NCICS_PROXY_URL, TD_VMIN_MPH, TD_VMIN_KT,
         computeEdgeFill, fillTrackEdges, windRangeKt,
         windToWikiIntensity, normalizeLegacyWikiPoint, normalizeLegacyWikiTrack });
 })();
