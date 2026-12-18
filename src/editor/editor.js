@@ -2001,8 +2001,10 @@ window.addEventListener('keydown', (e) => {
     const tag = e.target && e.target.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
 
-    const zoomIn = e.key === '+' || e.key === '=' || e.code === 'NumpadAdd';
-    const zoomOut = e.key === '-' || e.code === 'NumpadSubtract';
+    if (window.Keybinds && window.Keybinds.capturing) return;
+    const kbAct = window.Keybinds ? window.Keybinds.match(e) : null;
+    const zoomIn = kbAct === 'zoomIn';
+    const zoomOut = kbAct === 'zoomOut';
     if (!zoomIn && !zoomOut) return;
 
     const modalIds = ['helpModal', 'logModal', 'settingsModal', 'readmeModal', 'welcomeModal'];

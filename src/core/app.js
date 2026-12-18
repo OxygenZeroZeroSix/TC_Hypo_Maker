@@ -246,7 +246,9 @@ document.addEventListener('click', (e) => {
         });
 
         window.addEventListener('keydown', (e) => {
-            if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+            const tag = e.target && e.target.tagName;
+            if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
+            if (window.Keybinds && window.Keybinds.capturing) return;
 
             if (e.key === 'Escape') {
                 helpModal.style.display = 'none';
@@ -259,62 +261,51 @@ document.addEventListener('click', (e) => {
                 return;
             }
 
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-                e.preventDefault();
+            const act = window.Keybinds ? window.Keybinds.match(e) : null;
+            if (!act) return;
+            e.preventDefault();
+
+            if (act === 'save') {
                 const btnSave = document.getElementById('btnExportTxt');
                 if (btnSave) btnSave.click();
-                return;
-            }
-
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
-                e.preventDefault();
+            } else if (act === 'open') {
                 const btnLoad = document.getElementById('btnImportTxt');
                 if (btnLoad) btnLoad.click();
-                return;
-            }
-
-            if (e.key === 'Enter') {
-                e.preventDefault();
+            } else if (act === 'newTrack') {
                 deselectActiveTrack();
-                return;
-            }
-
-            if (e.key.toLowerCase() === 'v') {
+            } else if (act === 'singleTrack') {
                 toggleSingleTrackMode();
-                return;
-            }
-
-            const key = e.key.toUpperCase();
-            let targetIntensity = null;
-            let targetStatus = null;
-
-            if (key === 'U') targetIntensity = 'UNK';
-            else if (key === 'D') targetIntensity = 'TD';
-            else if (key === 'S') targetIntensity = 'TS';
-            else if (['1', '2', '3', '4', '5'].includes(key)) targetIntensity = 'CAT' + key;
-            else if (key === 'T') targetStatus = 'TROPICAL';
-            else if (key === 'Z') targetStatus = 'SUBTROPICAL';
-            else if (key === 'X') targetStatus = 'EXTRATROPICAL';
-
-            if (targetIntensity && !e.ctrlKey && !e.metaKey) {
-                const intEl = document.getElementById('intensitySelect');
-                if (intEl) intEl.value = targetIntensity;
-                applyIntensityToHoverPoint(targetIntensity);
-            }
-            if (targetStatus && !e.ctrlKey && !e.metaKey) {
-                const stEl = document.getElementById('statusSelect');
-                if (stEl) stEl.value = targetStatus;
-                applyStatusToHoverPoint(targetStatus);
-            }
-
-            if (e.key === 'Delete') {
+            } else if (act === 'undo') {
+                undo();
+            } else if (act === 'redo') {
+                redo();
+            } else if (act === 'deletePoint') {
                 if (appState.activeNodeRef && appState.activeTrackIndex !== -1 && appState.tracksList[appState.activeTrackIndex]) {
                     deletePointFromTrack(appState.tracksList[appState.activeTrackIndex], appState.activeNodeRef);
                 }
+            } else if (act.startsWith('tool:')) {
+                const tool = window.Keybinds.toolTarget(act);
+                if (tool && tool.mode) {
+                    const modeEl = document.getElementById('modeSelect');
+                    if (modeEl) {
+                        modeEl.value = modeEl.value === 'forecast' ? 'normal' : 'forecast';
+                        modeEl.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                } else if (tool) {
+                    const btn = document.getElementById(tool.btn);
+                    if (btn) btn.click();
+                }
+            } else if (act.startsWith('status:')) {
+                const targetStatus = act.slice(7);
+                const stEl = document.getElementById('statusSelect');
+                if (stEl) stEl.value = targetStatus;
+                applyStatusToHoverPoint(targetStatus);
+            } else if (act.startsWith('int:')) {
+                const targetIntensity = act.slice(4);
+                const intEl = document.getElementById('intensitySelect');
+                if (intEl && intEl.querySelector('option[value="' + targetIntensity + '"]')) intEl.value = targetIntensity;
+                applyIntensityToHoverPoint(targetIntensity);
             }
-
-            if (e.ctrlKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
-            if (e.ctrlKey && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) { e.preventDefault(); redo(); }
         });
 
         function deselectActiveTrack() {

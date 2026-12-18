@@ -135,6 +135,7 @@
         syncSwatches();
         syncAfter();
         syncList();
+        document.dispatchEvent(new Event('tcm:intensities-changed'));
     }
     window.refreshCustomIntensityUI = refresh;
 
