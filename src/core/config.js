@@ -47,6 +47,120 @@ window.AppConfig = (() => {
         CAT1: [980, 1005], CAT2: [965, 995], CAT3: [945, 985], CAT4: [925, 970], CAT5: [880, 950],
         REM: [1000, 1015], EX: [980, 1015]
     };
+
+    const BASE_ORDER = ['UNK', 'TD', 'TS', 'CAT1', 'CAT2', 'CAT3', 'CAT4', 'CAT5'];
+    const BASE_RANK = { UNK: 1, TD: 2, TS: 3, CAT1: 4, CAT2: 5, CAT3: 6, CAT4: 7, CAT5: 8 };
+    const CUSTOM_KEY_RE = /^CUS_[A-Z0-9]{3,12}$/;
+    const CUSTOM_STORE_KEY = 'customIntensities';
+    let customList = [];
+
+    function numOrNull(v) {
+        if (v === null || v === undefined || v === '') return null;
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0 ? n : null;
+    }
+    function sanitizeCustom(d) {
+        if (!d || typeof d !== 'object') return null;
+        const key = String(d.key || '');
+        if (!CUSTOM_KEY_RE.test(key)) return null;
+        const name = String(d.name || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+        if (!name) return null;
+        return {
+            key, name,
+            color: /^#[0-9a-fA-F]{6}$/.test(d.color || '') ? d.color : '#ff00ff',
+            after: String(d.after || ''),
+            minKt: numOrNull(d.minKt),
+            maxKt: numOrNull(d.maxKt)
+        };
+    }
+    function persistCustom() {
+        try { localStorage.setItem(CUSTOM_STORE_KEY, JSON.stringify(customList)); } catch (e) {}
+    }
+    function isCustomKey(key) { return CUSTOM_KEY_RE.test(String(key || '')); }
+    function getIntensityOrder() {
+        const out = BASE_ORDER.slice();
+        for (const c of customList) {
+            let i = c.after === '' ? 0 : out.indexOf(c.after) + 1;
+            if (c.after !== '' && i === 0) i = out.length;
+            out.splice(i, 0, c.key);
+        }
+        return out;
+    }
+    function rebuildCustom() {
+        for (const k of Object.keys(INTENSITY_CONFIG)) if (isCustomKey(k)) delete INTENSITY_CONFIG[k];
+        for (const k of Object.keys(WIND_RANGE_KT)) if (isCustomKey(k)) delete WIND_RANGE_KT[k];
+        for (const k of Object.keys(PRESSURE_PRIOR_HPA)) if (isCustomKey(k)) delete PRESSURE_PRIOR_HPA[k];
+        const order = getIntensityOrder();
+        const byKey = {};
+        customList.forEach(c => { byKey[c.key] = c; });
+        let i = 0;
+        while (i < order.length) {
+            if (!isCustomKey(order[i])) { i++; continue; }
+            let j = i;
+            while (j < order.length && isCustomKey(order[j])) j++;
+            const prevKey = i > 0 ? order[i - 1] : null;
+            const prevRank = prevKey ? BASE_RANK[prevKey] : 0;
+            const nextRank = j < order.length ? BASE_RANK[order[j]] : prevRank + 1;
+            const len = j - i;
+            for (let n = 0; n < len; n++) {
+                const c = byKey[order[i + n]];
+                INTENSITY_CONFIG[c.key] = { color: c.color, rank: prevRank + (nextRank - prevRank) * (n + 1) / (len + 1), custom: true, name: c.name };
+                WIND_RANGE_KT[c.key] = [c.minKt === null ? 0 : c.minKt, c.maxKt === null ? Infinity : c.maxKt];
+                PRESSURE_PRIOR_HPA[c.key] = (PRESSURE_PRIOR_HPA[prevKey || 'UNK'] || PRESSURE_PRIOR_HPA.UNK).slice();
+            }
+            i = j;
+        }
+    }
+    function getCustomIntensities() { return customList.map(c => Object.assign({}, c)); }
+    function customName(key) {
+        const c = customList.find(x => x.key === key);
+        return c ? c.name : '';
+    }
+    function addCustomIntensity(def) {
+        const d = sanitizeCustom(Object.assign({}, def, { key: 'CUS_' + Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, '0') }));
+        if (!d) return null;
+        if (d.after !== '' && getIntensityOrder().indexOf(d.after) < 0) d.after = '';
+        customList.push(d);
+        persistCustom();
+        rebuildCustom();
+        return d.key;
+    }
+    function removeCustomIntensity(key) {
+        const idx = customList.findIndex(c => c.key === key);
+        if (idx < 0) return null;
+        const order = getIntensityOrder();
+        const pos = order.indexOf(key);
+        const fallback = pos > 0 ? order[pos - 1] : (order[pos + 1] || 'UNK');
+        const removed = customList[idx];
+        customList.splice(idx, 1);
+        customList.forEach(c => { if (c.after === key) c.after = removed.after; });
+        persistCustom();
+        rebuildCustom();
+        return { fallback };
+    }
+    function mergeCustomIntensities(list) {
+        if (!Array.isArray(list)) return 0;
+        let added = 0;
+        for (const raw of list) {
+            const d = sanitizeCustom(raw);
+            if (!d || customList.some(c => c.key === d.key)) continue;
+            const order = getIntensityOrder();
+            if (d.after !== '' && order.indexOf(d.after) < 0) d.after = order[order.length - 1];
+            customList.push(d);
+            added++;
+        }
+        if (added) { persistCustom(); rebuildCustom(); }
+        return added;
+    }
+    function pressurePrior(cat) {
+        const key = String(cat || 'LOW').toUpperCase();
+        return PRESSURE_PRIOR_HPA[key] || PRESSURE_PRIOR_HPA.LOW;
+    }
+    try {
+        const raw = JSON.parse(localStorage.getItem(CUSTOM_STORE_KEY) || '[]');
+        customList = (Array.isArray(raw) ? raw : []).map(sanitizeCustom).filter(Boolean);
+    } catch (e) { customList = []; }
+
     function edgeHash01(seedText, tag) {
         let h = 2166136261 >>> 0;
         const s = String(seedText) + ':' + tag;
@@ -188,7 +302,8 @@ window.AppConfig = (() => {
         }
         return trk;
     }
-    return Object.freeze({ INTENSITY_CONFIG, COLOR_SETS, applyColorType, STATUS_CONFIG, NCICS_PROXY_URL, TD_VMIN_MPH, TD_VMIN_KT,
+    rebuildCustom();
+    return Object.freeze({ INTENSITY_CONFIG, COLOR_SETS, applyColorType, BASE_ORDER, getIntensityOrder, getCustomIntensities, addCustomIntensity, removeCustomIntensity, mergeCustomIntensities, customName, isCustomKey, pressurePrior, STATUS_CONFIG, NCICS_PROXY_URL, TD_VMIN_MPH, TD_VMIN_KT,
         computeEdgeFill, fillTrackEdges, windRangeKt,
         windToWikiIntensity, normalizeLegacyWikiPoint, normalizeLegacyWikiTrack });
 })();

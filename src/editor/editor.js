@@ -635,8 +635,10 @@ function rebaseAllTracksToMap() {
 async function exportTracksToTxt() {
     updateStormNamesAndNumbers();
 
+    const customIntensities = AppConfig.getCustomIntensities();
     const updatedTracksList = appState.tracksList.map(track => ({
         ...track,
+        ...(customIntensities.length ? { customIntensities } : {}),
         startTime: track.startTime || new Date().toISOString(),
         ...((track.mapW > 0 && track.mapH > 0)
             ? { mapW: track.mapW, mapH: track.mapH }
@@ -774,6 +776,11 @@ async function importMtsaveText(text) {
     const t = translations[appState.currentLang];
     try {
         const importedData = JSON.parse(String(text).replace(/^\uFEFF/, ''));
+        if (Array.isArray(importedData)) {
+            let merged = 0;
+            for (const trk of importedData) if (trk && Array.isArray(trk.customIntensities)) merged += AppConfig.mergeCustomIntensities(trk.customIntensities);
+            if (merged && typeof refreshCustomIntensityUI === 'function') refreshCustomIntensityUI();
+        }
         const validation = validateMtsaveData(importedData);
 
         if (validation.valid) {
@@ -1321,7 +1328,7 @@ function renderLogList() {
             if (cfg && cfg.rank > maxRank) { maxRank = cfg.rank; maxKey = p.intensity || 'LOW'; }
         });
 
-        const maxName = t.intensityNames[maxKey] || maxKey;
+        const maxName = t.intensityNames[maxKey] || AppConfig.customName(maxKey) || maxKey;
         const item = document.createElement('div');
         item.className = 'log-item' + (idx === appState.activeTrackIndex ? ' active' : '');
         if (idx === mergePickIdx) item.style.outline = '2px dashed #f5b942';
@@ -1724,6 +1731,7 @@ function normalizePointIntensityForSelect(intensity) {
     if (k === 'SD') return 'TD';
     if (k === 'SS') return 'TS';
     if (k === 'EX' || k === 'REM' || k === 'LOW') return 'UNK';
+    if (AppConfig.getIntensityOrder().includes(String(intensity || ''))) return String(intensity);
     if (['UNK', 'TD', 'TS', 'CAT1', 'CAT2', 'CAT3', 'CAT4', 'CAT5'].includes(k)) return k;
     return 'UNK';
 }
@@ -3406,7 +3414,7 @@ const NODE_PRESSURE_PRIOR_HPA = Object.freeze({
 
 function nodeEditorPressurePrior(cat) {
     const key = String(cat || 'LOW').toUpperCase();
-    return NODE_PRESSURE_PRIOR_HPA[key] || NODE_PRESSURE_PRIOR_HPA.LOW;
+    return NODE_PRESSURE_PRIOR_HPA[key] || (AppConfig.isCustomKey(key) ? AppConfig.pressurePrior(key) : NODE_PRESSURE_PRIOR_HPA.LOW);
 }
 
 function nodeEditorPressureAnchorBaseline(points, index, anchors) {
@@ -3783,7 +3791,7 @@ function renderNodeEditor() {
         }).join('');
         return `<tr class="${isPeak?'node-peak ':''}${isReq?'node-required ':''}${manual?'node-manual ':''}${importedAnchor?'node-imported ':''}${!manual&&!importedAnchor?'node-muted':''}" data-node-row="${i}">
 <td class="node-marker ${isPeak?'marker-peak':manual?'marker-manual':importedAnchor?'marker-imported':isReq?'marker-required':''}">${marker}</td><td>${i+1}</td><td><input class="node-time-input ${i>0&&tms[i]<=tms[i-1]?'wind-invalid':''}" data-node="${i}" type="datetime-local" step="60" value="${nodeEditorTimeValue(track,i)}" title="${mergeL('Thời gian (UTC) của node này — phải nằm giữa node trước và node sau','Time (UTC) of this node — must lie between the previous and next node')}"></td>
-<td><select class="node-cat-input" data-node="${i}" ${(isManualDrawnTrack(track)&&i<MANUAL_START_LOW_COUNT)?('disabled title="'+mergeL('2 điểm đầu của track tự vẽ luôn là L','The first 2 points of a hand-drawn track are always L')+'"'):''}>${['UNK','TD','TS','CAT1','CAT2','CAT3','CAT4','CAT5'].map(c=>`<option value="${c}" ${c===normalizePointIntensityForSelect(cat)?'selected':''}>${c}</option>`).join('')}</select></td>
+<td><select class="node-cat-input" data-node="${i}" ${(isManualDrawnTrack(track)&&i<MANUAL_START_LOW_COUNT)?('disabled title="'+mergeL('2 điểm đầu của track tự vẽ luôn là L','The first 2 points of a hand-drawn track are always L')+'"'):''}>${AppConfig.getIntensityOrder().map(c=>`<option value="${c}" ${c===normalizePointIntensityForSelect(cat)?'selected':''}>${AppConfig.isCustomKey(c)?_xnEsc(AppConfig.customName(c)):c}</option>`).join('')}</select></td>
 <td><select class="node-status-input" data-node="${i}">${[['TROPICAL', mergeL('Nhiệt đới','Tropical')], ['SUBTROPICAL', mergeL('Cận nhiệt','Subtropical')], ['EXTRATROPICAL', mergeL('Ngoại nhiệt đới','Extratropical')]].map(([v,lbl])=>`<option value="${v}" ${v===normalizePointStatus(p)?'selected':''}>${lbl}</option>`).join('')}</select></td>
 <td><input class="node-ov-input node-name-ov" data-node="${i}" type="text" maxlength="24" autocomplete="off" value="${nodeEditorEscAttr(p.nameOv||'')}" placeholder="${nodeEditorEscAttr(nodeEditorInheritedOv(track, points, i, 'name'))}"></td>
 <td><input class="node-ov-input node-tdnum-ov" data-node="${i}" type="text" maxlength="12" autocomplete="off" value="${nodeEditorEscAttr(p.tdNumOv||'')}" placeholder="${nodeEditorEscAttr(nodeEditorInheritedOv(track, points, i, 'tdNumber'))}"></td>

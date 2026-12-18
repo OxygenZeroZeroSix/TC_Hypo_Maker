@@ -939,3 +939,16 @@ button:hover { border-color: var(--modal-title); }
 .hud-edit-row { flex-wrap: wrap; justify-content: space-between; gap: 6px; }
 .hud-edit-row #btnModifyPoint { flex: 1 1 auto; min-height: 28px; font-size: 11px; padding: 4px 8px; }
 body.delete-mode canvas { cursor: crosshair !important; }
+
+.ci-color-row {display:flex;align-items:center;gap:8px}
+.ci-color-row input[type=color] {width:36px;height:26px;padding:0;border:1px solid #555;background:none;cursor:pointer}
+.ci-swatches {display:flex;flex-wrap:wrap;gap:4px}
+.ci-swatch {width:16px;height:16px;border-radius:3px;border:1px solid rgba(255,255,255,.35);cursor:pointer;padding:0}
+.ci-range-row {display:flex;gap:8px}
+.ci-range-row input {flex:1;min-width:0}
+.ci-list {display:flex;flex-direction:column;gap:4px;width:100%}
+.ci-item {display:flex;align-items:center;gap:8px;font-size:12px}
+.ci-item .color-box {flex-shrink:0}
+.ci-item-name {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ci-item-meta {opacity:.65;font-size:11px}
+.ci-item button {padding:2px 8px}

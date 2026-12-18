@@ -7,6 +7,13 @@
             'CAT1': 8, 'CAT2': 9, 'CAT3': 10, 'CAT4': 11, 'CAT5': 12
         };
 
+        function customKeyFingerprint(key) {
+            let h = 0;
+            const str = String(key || '');
+            for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) % 100003;
+            return str ? 100 + h : 0;
+        }
+
         function redrawScene() {
             updateStormNamesAndNumbers();
             updateSingleTrackButtonState();
@@ -53,7 +60,7 @@
                     sx += p.x * w;
                     sy += p.y * w;
                     if (p.rq) { let rs = 0; for (const k in p.rq) { const a = p.rq[k]; if (a) rs += (a[0] || 0) + (a[1] || 0) * 1.0001 + (a[2] || 0) * 1.0002 + (a[3] || 0) * 1.0003; } sr += rs * w; }
-                    si += (INTENSITY_KEY_FINGERPRINT_ID[p.intensity || 'LOW'] || 0) * w;
+                    si += (INTENSITY_KEY_FINGERPRINT_ID[p.intensity || 'LOW'] || customKeyFingerprint(p.intensity)) * w;
                 }
                 return pts.length + ':' + sx.toFixed(2) + ':' + sy.toFixed(2) + ':' + sr.toFixed(2) + ':' + si;
             };

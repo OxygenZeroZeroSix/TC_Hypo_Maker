@@ -312,6 +312,37 @@
                     </div>
                 </div>
             </div>
+            <div class="settings-section" id="settingsSectionCustomInt">
+                <h4 class="settings-section-title" id="secCustomInt" data-vi="Cường độ tùy chỉnh" data-en="Custom Intensity">Custom Intensity</h4>
+                <div class="setting-group">
+                    <label id="lblCiName">Name</label>
+                    <input type="text" id="ciName" maxlength="24" autocomplete="off">
+                </div>
+                <div class="setting-group">
+                    <label id="lblCiColor">Color</label>
+                    <div class="ci-color-row">
+                        <input type="color" id="ciColor" value="#ff00ff">
+                        <div id="ciSwatches" class="ci-swatches"></div>
+                    </div>
+                </div>
+                <div class="setting-group">
+                    <label id="lblCiAfter">Position (placed after)</label>
+                    <select id="ciAfter"></select>
+                </div>
+                <div class="setting-group">
+                    <label id="lblCiRange">Wind range (kt, optional)</label>
+                    <div class="ci-range-row">
+                        <input type="number" id="ciMinKt" min="0" step="1" placeholder="min">
+                        <input type="number" id="ciMaxKt" min="0" step="1" placeholder="max">
+                    </div>
+                </div>
+                <div class="setting-group">
+                    <button id="btnCiAdd" class="btn-secondary" type="button">Add intensity</button>
+                </div>
+                <div class="setting-group">
+                    <div id="ciList" class="ci-list"></div>
+                </div>
+            </div>
             <div class="settings-section" id="settingsSectionPolyLook">
                 <h4 class="settings-section-title" id="secPolyLook" data-vi="Polyline: Kiểu nét & Độ dày" data-en="Polyline: Style & Thickness">Polyline: Style & Thickness</h4>
                 <div class="setting-group" id="polyWidthGroup">
@@ -486,6 +517,7 @@
     <script src="src/data/land-awareness.js"></script>
     <script src="src/render/coast-render.js"></script>
     <script src="src/editor/editor.js"></script>
+    <script src="src/ui/custom-intensity.js"></script>
     <script src="src/editor/save-png.js"></script>
     <script src="src/ui/touch.js"></script>
     <script src="src/render/scene-render.js"></script>
