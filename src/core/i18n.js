@@ -495,6 +495,7 @@ window.AppI18n = (() => {
         ['#lblColorType', 'Kiểu màu', 'Color Type'],
         ['#optColorTypeNew', 'Mới (mặc định)', 'New (default)'],
         ['#optColorTypeOld', 'Cũ', 'Old'],
+        ['#optColorTypeSuperOld', 'Siêu cũ', 'Super Old'],
         ['#lblTrackLineStyle', 'Kiểu nét polyline (L / REM / EX)', 'Polyline Style (L / REM / EX)'],
         ['#optTrackLineDashed', 'Nét đứt', 'Dashed'],
         ['#optTrackLineSolid', 'Nét liền (REM = #BABABA)', 'Solid (REM = #BABABA)'],

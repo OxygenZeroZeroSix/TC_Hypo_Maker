@@ -20,7 +20,9 @@ window.AppConfig = (() => {
         new: { UNK: '#C0C0C0', TD: '#6EC1EA', SD: '#6EC1EA', TS: '#4DFFFF', SS: '#4DFFFF',
                CAT1: '#FFFFD9', CAT2: '#FFD98C', CAT3: '#FF9E59', CAT4: '#FF738A', CAT5: '#A188FC' },
         old: { UNK: '#C0C0C0', TD: '#5EBAFF', SD: '#5EBAFF', TS: '#00FAF4', SS: '#00FAF4',
-               CAT1: '#FFFFCC', CAT2: '#FFE775', CAT3: '#FFC140', CAT4: '#FF8F20', CAT5: '#FF6060' }
+               CAT1: '#FFFFCC', CAT2: '#FFE775', CAT3: '#FFC140', CAT4: '#FF8F20', CAT5: '#FF6060' },
+        superold: { UNK: '#C0C0C0', TD: '#00FFFF', SD: '#00FFFF', TS: '#90EE90', SS: '#90EE90',
+               CAT1: '#FFFFFF', CAT2: '#FFFFB0', CAT3: '#FFFF00', CAT4: '#FFA500', CAT5: '#FF2020' }
     };
     function applyColorType(type) {
         const set = COLOR_SETS[type] || COLOR_SETS.new;

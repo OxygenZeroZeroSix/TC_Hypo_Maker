@@ -358,7 +358,8 @@ applyColorTypeEffects();
     if (!el) return;
     el.value = appState.colorType;
     el.addEventListener('change', function(e) {
-        appState.colorType = (e.target.value === 'old') ? 'old' : 'new';
+        const v = e.target.value;
+        appState.colorType = (v === 'old' || v === 'superold') ? v : 'new';
         try { localStorage.setItem('colorType', appState.colorType); } catch (err) {}
         applyColorTypeEffects();
         requestRedraw();
